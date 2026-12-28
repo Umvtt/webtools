@@ -747,8 +747,8 @@ body {
 	transition: color 0.25s;
 }
 .row b {
-	flex: 0 0 5.9em;
-	font-size: min(5.4cqw, 10.4cqh);
+	flex: 0 0 4.5em;
+	font-size: min(4.8cqw, 9.4cqh);
 	line-height: 1;
 	font-weight: 760;
 	letter-spacing: -0.045em;

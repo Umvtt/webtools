@@ -1,6 +1,6 @@
 // Everything that moves: the dust, the letters and the light on the buttons. Drawing only.
-import { Sound } from "./sound.js?v=7";
-import { Soft } from "./soft.js?v=7";
+import { Sound } from "./sound.js?v=8";
+import { Soft } from "./soft.js?v=8";
 
 const hash = (x, y) => {
 	const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
