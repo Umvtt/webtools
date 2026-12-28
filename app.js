@@ -1,5 +1,5 @@
-import { enter, hasPass, read, scan, send, sharedLink } from "./api.js?v=2";
-import { Dust, shape } from "./dust.js?v=2";
+import { enter, hasPass, read, scan, send, sharedLink } from "./api.js?v=3";
+import { Dust, shape } from "./dust.js?v=3";
 
 const $ = (id) => document.getElementById(id);
 const all = (q, from = document) => [...from.querySelectorAll(q)];
