@@ -1100,18 +1100,20 @@ body {
 .tab:hover {
 	color: #ffc56b;
 }
-.tab[aria-current] {
-	color: #0a1a27;
-}
 .mark {
 	position: absolute;
-	z-index: 0;
-	top: 4px;
-	bottom: 4px;
-	left: 0;
-	width: 0;
-	border-radius: 999px;
+	z-index: 2;
+	inset: 0;
+	display: flex;
+	justify-content: inherit;
+	padding: 4px;
+	font-style: normal;
+	pointer-events: none;
 	background: #ffb24a;
+	clip-path: inset(50%);
+}
+.mark .tab {
+	color: #0a1a27;
 }
 .sc {
 	padding-top: calc(max(10px, 1.8cqh) + 52px + clamp(8px, 1.8cqh, 20px));

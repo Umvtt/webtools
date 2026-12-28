@@ -1,5 +1,5 @@
-import { enter, hasPass, read, scan, send, sharedLink } from "./api.js?v=6";
-import { Dust, shape } from "./dust.js?v=6";
+import { enter, hasPass, read, scan, send, sharedLink } from "./api.js?v=7";
+import { Dust, shape } from "./dust.js?v=7";
 
 const $ = (id) => document.getElementById(id);
 const all = (q, from = document) => [...from.querySelectorAll(q)];
@@ -158,14 +158,15 @@ let screen = "door";
 let run = 0; // every new visit to a screen makes older work stop
 function show(name, focus = true) {
 	run++;
-	dust.land();
 	const [from, to] = [screen, name];
 	screen = name;
 	shut(false);
 	// The door opens with a burst and a verdict lands with a bang. Every other change is one page brushed over the next.
 	const brush = from !== to && from !== "door" && to !== "result" && !dust.off && !dust.tall;
-	for (const s of all(".sc")) s.hidden = s.id !== to && !(brush && s.id === from);
-	if (brush) {
+	if (!brush) {
+		if (from !== to) dust.land();
+		for (const s of all(".sc")) s.hidden = s.id !== to;
+	} else {
 		const way = TABS.indexOf(to) < TABS.indexOf(from) ? -1 : 1;
 		dust.wipe($(from), $(to), way);
 		if (TABS.includes(to)) dust.sound.turn(way, TABS.indexOf(to) + 2);
@@ -178,34 +179,62 @@ function show(name, focus = true) {
 	const h = $(name).querySelector("h1");
 	if (focus && h) h.focus({ preventScroll: true });
 }
-// The highlight stretches out to the new tab, then lets go of the old one.
-function mark(e) {
-	const m = document.querySelector(".mark");
-	const was = [m.offsetWidth, new DOMMatrix(getComputedStyle(m).transform).e];
-	let to = [0, was[1] + was[0] / 2];
-	for (const t of all("[data-tab]")) {
-		const on = t.dataset.tab === screen;
-		if (on) to = [t.offsetWidth, t.offsetLeft];
-		if (on) t.setAttribute("aria-current", "page");
-		else t.removeAttribute("aria-current");
-	}
-	const at = ([w, x]) => ({ width: `${w}px`, transform: `translateX(${x}px)` });
-	if (!was[0]) was[1] = to[1] + to[0] / 2;
-	Object.assign(m.style, at(to));
-	for (const a of m.getAnimations()) a.cancel();
-	if (e || dust.off || (was[0] === to[0] && was[1] === to[1])) return;
-	const left = Math.min(was[1], to[1]);
-	const both = [Math.max(was[1] + was[0], to[1] + to[0]) - left, left];
-	m.animate(
-		[
-			{ ...at(was), easing: "cubic-bezier(.5,0,.4,1)" },
-			{ ...at(both), offset: 0.45, easing: "cubic-bezier(.3,.8,.3,1)" },
-			at(to),
-		],
-		520,
-	);
+// The highlight is a second, dark-on-orange copy of the tabs, seen through a window. The window's two edges are
+// springs: the front one runs ahead, the back one follows, and a new click only gives them a new goal.
+const pill = { el: document.querySelector(".mark"), l: 0, r: 0, vl: 0, vr: 0, to: [0, 0], at: 0 };
+for (const t of all("[data-tab]")) {
+	t.twin = el("span");
+	t.twin.className = t.className;
+	t.twin.append(...[...t.childNodes].map((n) => n.cloneNode(true)));
+	pill.el.append(t.twin);
 }
-addEventListener("resize", mark);
+function mark(jump) {
+	const on = all("[data-tab]").find((t) => t.dataset.tab === screen);
+	for (const t of all("[data-tab]"))
+		if (t === on) t.setAttribute("aria-current", "page");
+		else t.removeAttribute("aria-current");
+	const hidden = pill.r - pill.l < 1;
+	const mid = (pill.l + pill.r) / 2;
+	pill.to = on ? [on.offsetLeft, on.offsetLeft + on.offsetWidth] : [mid, mid];
+	if (on && hidden) pill.l = pill.r = (pill.to[0] + pill.to[1]) / 2;
+	if (jump || dust.off) {
+		[pill.l, pill.r] = pill.to;
+		pill.vl = pill.vr = 0;
+	}
+	if (!pill.at) {
+		pill.at = performance.now();
+		slide(pill.at);
+	}
+}
+function slide(now) {
+	const right = pill.to[0] + pill.to[1] > pill.l + pill.r;
+	for (let t = Math.min(50, now - pill.at) / 1000; t > 0; t -= 1 / 240) {
+		const d = Math.min(t, 1 / 240);
+		for (const [k, v, to, front] of [
+			["l", "vl", pill.to[0], !right],
+			["r", "vr", pill.to[1], right],
+		]) {
+			const w = front ? 23 : 14;
+			pill[v] += (w * w * (to - pill[k]) - 1.75 * w * pill[v]) * d;
+			pill[k] += pill[v] * d;
+		}
+	}
+	pill.at = now;
+	const { l, r, vl, vr, to } = pill;
+	const W = pill.el.offsetWidth;
+	const flat = 4 + Math.min(6, Math.abs(vl + vr) * 0.0018);
+	const side = (x) => `${Math.max(4, x).toFixed(2)}px`;
+	pill.el.style.clipPath =
+		r - l < 1
+			? "inset(50%)"
+			: `inset(${flat.toFixed(2)}px ${side(W - r)} ${flat.toFixed(2)}px ${side(l)} round 99px)`;
+	const still = Math.abs(l - to[0]) + Math.abs(r - to[1]) < 0.2 && Math.abs(vl) + Math.abs(vr) < 4;
+	if (still) {
+		[pill.l, pill.r] = to;
+		pill.vl = pill.vr = pill.at = 0;
+	} else requestAnimationFrame(slide);
+}
+addEventListener("resize", () => mark(true));
 document.fonts?.ready.then(() => mark(true));
 
 const HOME = location.pathname;
@@ -702,6 +731,6 @@ ends.forEach((li, i) => {
 if (!hasPass()) await door();
 await route(false);
 // Someone who comes back skips the door, so the engine warms up behind the page.
-if (!warmed && !dust.off) dust.warm(() => {});
+if (!warmed && !dust.off) dust.warm();
 if (screen === "home" && matchMedia("(hover: hover)").matches)
 	$("u1").focus({ preventScroll: true });

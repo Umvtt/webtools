@@ -1,5 +1,6 @@
 // Everything that moves: the dust, the letters and the light on the buttons. Drawing only.
-import { Sound } from "./sound.js?v=6";
+import { Sound } from "./sound.js?v=7";
+import { Soft } from "./soft.js?v=7";
 
 const hash = (x, y) => {
 	const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
@@ -339,13 +340,12 @@ class Ribbon {
 		if (r.width < 40 || r.height < 8) return;
 		this.lay(Math.round(r.width), Math.round(r.height));
 		const p = d.p,
-			sp = Math.min(46, Math.hypot(p.vx, p.vy)),
+			sp = Math.min(60, Math.hypot(p.vx, p.vy)),
 			hot = el.dataset.hot === "" || el.dataset.hot === undefined ? -1 : Number(el.dataset.hot),
 			n = Math.round(this.n * d.q),
 			w = r.width,
 			sweep = (((T * 0.13) % 1.5) - 0.25) * w,
-			w8 = d.w8,
-			side = w8 ? (el.closest(".leave") ? -1 : 1) * w8.way : 1,
+			page = d.pages[d.pageOf(el)],
 			big = Math.max(1, Math.min(1.4, r.height / 120)) / Math.sqrt(d.q),
 			// Reading these once instead of for each of 20,000 grains is most of the speed here.
 			{ u: U, v: V, k: M, x, y, vx, vy, cr, cg, cb, edge } = this,
@@ -357,7 +357,8 @@ class Ribbon {
 			pvx = p.vx,
 			pvy = p.vy,
 			stir = sp > 0.4,
-			from = w8 ? w8.x - left : 0;
+			lo = page ? page.lo - left - 46 : 0,
+			hi = page ? page.hi - left + 46 : 0;
 		this.h = this.h || [0, 0, 0, 0];
 		const h = this.h;
 		for (let j = 0; j < 4; j++)
@@ -381,11 +382,11 @@ class Ribbon {
 						const dx = xi - px,
 							dy = yi - py,
 							e = dx * dx + dy * dy;
-						if (e < 12100) {
+						if (e < 19600) {
 							const w = Math.sqrt(e) + 0.01,
-								q = (1 - w / 110) * (1 - w / 110) * (0.6 + 0.8 * (((i * 37) % 100) / 100));
-							ax += (dx / w) * q * sp * 0.14 + pvx * q * 0.1;
-							ay += (dy / w) * q * sp * 0.14 + pvy * q * 0.1;
+								q = (1 - w / 140) * (1 - w / 140) * (0.6 + 0.8 * (((i * 37) % 100) / 100));
+							ax += (dx / w) * q * sp * 0.19 + pvx * q * 0.19;
+							ay += (dy / w) * q * sp * 0.19 + pvy * q * 0.19;
 						}
 					}
 					vxi = (vxi + ax) * 0.89;
@@ -398,7 +399,7 @@ class Ribbon {
 			vx[i] = vxi;
 			vy[i] = vyi;
 			const lit = still ? 0 : Math.max(0, 1 - Math.abs(gx - sweep) / 90),
-				seen = w8 ? Math.max(0, Math.min(1, ((from - gx) * side + 46) / 92)) : 1,
+				seen = page ? Math.max(0, Math.min(1, (gx - lo) / 92, (hi - gx) / 92)) : 1,
 				on = h[Math.min(3, ((gx / w) * 4) | 0)],
 				e = i % 5;
 			put(
@@ -429,6 +430,11 @@ class Ribbon {
 const STEP = 1000 / 60;
 // Six numbers for each grain: place, speed, size and colour.
 const SIZE = 6;
+const PRETEND = /swiftshader|llvmpipe|softpipe|software|basic render/i;
+const cardName = (g) => {
+	const e = g.getExtension("WEBGL_debug_renderer_info");
+	return String(g.getParameter(e ? e.UNMASKED_RENDERER_WEBGL : g.RENDERER));
+};
 class Dust {
 	constructor(root, canvas, glow, off) {
 		Object.assign(this, {
@@ -438,6 +444,7 @@ class Dust {
 			off,
 			sw: [],
 			puffs: [],
+			pages: [],
 			prints: [],
 			top: 2,
 			q: 1,
@@ -446,7 +453,7 @@ class Dust {
 			ty: 0,
 			t0: performance.now(),
 			sound: new Sound(),
-			p: { x: -999, y: -999, vx: 0, vy: 0, on: 0, hold: 0 },
+			p: { x: -999, y: -999, vx: 0, vy: 0, mx: 0, my: 0, idle: 0, on: 0, hold: 0 },
 		});
 		// Only a truly weak machine starts with less. All others start with everything.
 		if ((navigator.hardwareConcurrency || 8) <= 2 && (navigator.deviceMemory || 8) <= 2) {
@@ -513,6 +520,7 @@ class Dust {
 				this.steps++;
 			}
 			this.beat = Math.min(3, (gap || STEP) / STEP);
+			this.pace();
 			if (!this.off && gap > 0 && gap < 1000) this.watch(gap);
 			try {
 				this.frame(now);
@@ -521,7 +529,8 @@ class Dust {
 				if (!this.hurt) console.error(e);
 				this.hurt = true;
 			}
-			if (performance.now() < this.till) this.raf = requestAnimationFrame(this.tick);
+			// The frame itself may have asked for the next one already. A second loop would never end.
+			if (!this.raf && performance.now() < this.till) this.raf = requestAnimationFrame(this.tick);
 		};
 		on(document, "pointermove", (e) => this.move(e), { passive: true });
 		on(document, "pointerdown", (e) => {
@@ -581,9 +590,6 @@ class Dust {
 		this.sync();
 	}
 	paper(canvas, flat) {
-		this.cv = canvas;
-		canvas.addEventListener("webglcontextlost", this.lost);
-		canvas.addEventListener("webglcontextrestored", this.back);
 		this.gl =
 			!flat &&
 			canvas.getContext("webgl", {
@@ -592,9 +598,20 @@ class Dust {
 				antialias: false,
 				depth: false,
 				powerPreference: "high-performance",
+				failIfMajorPerformanceCaveat: true,
 			});
+		// Some browsers pretend to have a graphics card. Drawing for one that isn't there is what makes a page crawl.
+		if (this.gl && PRETEND.test(cardName(this.gl))) {
+			const c = canvas.cloneNode();
+			canvas.replaceWith(c);
+			return this.paper(c, true);
+		}
+		this.cv = canvas;
+		canvas.addEventListener("webglcontextlost", this.lost);
+		canvas.addEventListener("webglcontextrestored", this.back);
+		this.soft = this.gl ? null : new Soft(canvas);
 		if (this.gl) this.initGL();
-		else this.g = canvas.getContext("2d");
+		this.wake?.();
 	}
 	renew() {
 		this.renewed = (this.renewed || 0) + 1;
@@ -687,12 +704,12 @@ class Dust {
 	move(e) {
 		const p = this.p;
 		if (p.on && !this.off) {
-			p.vx = p.vx * 0.5 + (e.clientX - p.x) * 0.5;
-			p.vy = p.vy * 0.5 + (e.clientY - p.y) * 0.5;
+			p.mx += e.clientX - p.x;
+			p.my += e.clientY - p.y;
 			const sp = Math.hypot(p.vx, p.vy);
 			this.sound.brush(sp, e.clientX);
 			const from = this.p,
-				n = this.cl ? Math.min(6, sp / 5) : 0;
+				n = this.cl ? Math.min(6, Math.hypot(e.clientX - p.x, e.clientY - p.y) / 5) : 0;
 			for (let i = 0; i < n && this.puffs.length < 420; i++) {
 				const f = Math.random(),
 					o = 2 + Math.random() * 7,
@@ -727,9 +744,24 @@ class Dust {
 		}
 		this.wake();
 	}
+	// The pointer's speed in dots per 1/60 second. Per frame would push less the faster a screen is.
+	pace() {
+		const p = this.p,
+			b = this.beat;
+		p.idle += b;
+		p.vx *= 0.8 ** b;
+		p.vy *= 0.8 ** b;
+		if (!p.mx && !p.my) return;
+		const n = Math.min(2, p.idle),
+			k = 1 - 0.5 ** n;
+		p.vx += (p.mx / n - p.vx) * k;
+		p.vy += (p.my / n - p.vy) * k;
+		p.mx = p.my = p.idle = 0;
+	}
 	// The letters of a label lift once, and always finish, even if the pointer leaves early.
 	hop(b) {
 		if (this.off || this.tall || performance.now() < (b.busy || 0)) return;
+		if (b.twin) this.hop(b.twin);
 		const l = b.querySelectorAll("[data-b]");
 		b.busy = performance.now() + l.length * 16 + 380;
 		l.forEach((e, i) =>
@@ -841,46 +873,105 @@ class Dust {
 		this.wake();
 	}
 	// One page wipes the other away, like a brush over dust. Text, buttons and dust share one edge.
+	// A new click never cuts a wipe short: the next one starts on top, and going back turns it around.
 	wipe(from, to, way) {
-		this.w8 = { from, to, way, t: performance.now(), x: way > 0 ? -90 : innerWidth + 90 };
-		from.inert = true;
-		from.classList.add("leave");
-		this.brushed ??= Array.from({ length: 3600 }, () => ({
-			y: Math.random(),
-			d: Math.random() ** 2.4,
-			s: 0.7 + Math.random() ** 2 * 1.9,
-			c: Math.random(),
-			h: gauss() * 9,
-		}));
+		if (!this.pages.length) this.pages = [{ el: from }];
+		const at = this.pages.findIndex((p) => p.el === to);
+		this.pages.forEach((p, i) => (p.dir = at >= 0 && i > at ? -1 : 1));
+		if (at < 0) {
+			this.brushed ??= Array.from({ length: 3600 }, () => ({
+				y: Math.random(),
+				d: Math.random() ** 2.4,
+				s: 0.7 + Math.random() ** 2 * 1.9,
+				c: Math.random(),
+				h: gauss() * 9,
+			}));
+			const key = Math.random() * 99;
+			this.pages.push({
+				el: to,
+				way,
+				dir: 1,
+				f: 0,
+				v: 1 / 640,
+				torn: Float32Array.from(
+					this.brushed,
+					(o) => (noise(o.y * innerHeight * 0.012, key) - 0.5) * 90 + o.h,
+				),
+			});
+		}
+		for (const { el } of this.pages) {
+			el.hidden = false;
+			el.inert = el !== to;
+			el.classList.toggle("leave", el !== to);
+		}
+		this.goal = to;
+		this.wiped = performance.now();
 		this.edge();
 		this.wake();
 	}
 	edge() {
-		const w = this.w8;
-		if (!w) return;
-		const f = Math.min(1, (performance.now() - w.t) / 640),
-			e = f < 0.5 ? 2 * f * f : 1 - (2 - 2 * f) ** 2 / 2,
-			full = innerWidth + 180;
-		w.f = f;
-		w.x = w.way > 0 ? -90 + full * e : innerWidth + 90 - full * e;
-		if (f === 1) return this.land();
-		const a = `${(w.x - 46).toFixed(1)}px`,
-			b = `${(w.x + 46).toFixed(1)}px`,
-			left = `linear-gradient(90deg,#000 ${a},transparent ${b})`,
-			right = `linear-gradient(90deg,transparent ${a},#000 ${b})`;
-		w.to.style.maskImage = w.way > 0 ? left : right;
-		w.from.style.maskImage = w.way > 0 ? right : left;
+		if (!this.pages.length) return;
+		const now = performance.now(),
+			dt = Math.min(50, now - this.wiped),
+			W = innerWidth,
+			P = this.pages,
+			turn = 1 - Math.exp(-dt / 60);
+		this.wiped = now;
+		for (const p of P.slice(1)) {
+			p.v += (p.dir / 640 - p.v) * turn;
+			p.f = Math.max(0, Math.min(1, p.f + p.v * dt));
+			const e = p.f < 0.5 ? 2 * p.f * p.f : 1 - (2 - 2 * p.f) ** 2 / 2,
+				x = p.way > 0 ? -90 + (W + 180) * e : W + 90 - (W + 180) * e;
+			p.vx = p.x === undefined || !dt ? 0 : ((x - p.x) / dt) * STEP;
+			p.x = x;
+		}
+		const done = P.findLastIndex((p) => p.f === 1 && p.dir > 0),
+			keep = P.filter((p, i) => i >= done && !(p.f === 0 && p.dir < 0));
+		for (const p of P) if (!keep.includes(p)) this.drop(p.el, true);
+		if (keep.length < 2) return this.land();
+		keep[0].x = undefined;
+		this.pages = keep;
+		keep.forEach((p, i) => {
+			// Each page shows between its own edge and the edges of those above it.
+			let lo = -1e4,
+				hi = 1e4;
+			const cut = (q, own) => {
+				if (own === q.way > 0) hi = Math.min(hi, q.x);
+				else lo = Math.max(lo, q.x);
+			};
+			if (i) cut(p, true);
+			for (const q of keep.slice(i + 1)) cut(q, false);
+			p.lo = lo;
+			p.hi = hi;
+			const s = p.el.style,
+				[a, b, c, d] = [lo - 46, lo + 46, hi - 46, hi + 46].map((x) => `${x.toFixed(1)}px`);
+			if (this.soft)
+				s.clipPath =
+					hi <= lo
+						? "inset(50%)"
+						: `inset(0 ${Math.max(0, W - hi).toFixed(1)}px 0 ${Math.max(0, lo).toFixed(1)}px)`;
+			else
+				s.maskImage =
+					hi - lo < 92
+						? `linear-gradient(transparent, transparent)`
+						: `linear-gradient(90deg,transparent ${a},#000 ${b},#000 ${c},transparent ${d})`;
+		});
 	}
-	// Ends a wipe at once, also when the next click comes before it is done.
+	drop(el, hide) {
+		el.style.maskImage = el.style.clipPath = "";
+		el.classList.remove("leave");
+		el.inert = false;
+		if (hide) el.hidden = true;
+	}
+	// Ends every wipe at once.
 	land() {
-		const w = this.w8;
-		if (!w) return;
-		this.w8 = null;
-		w.to.style.maskImage = w.from.style.maskImage = "";
-		w.from.classList.remove("leave");
-		w.from.inert = false;
-		w.from.hidden = true;
+		if (!this.pages.length) return;
+		for (const { el } of this.pages) this.drop(el, el !== this.goal);
+		this.pages = [];
 		this.sync();
+	}
+	pageOf(e) {
+		return this.pages.findIndex((p) => p.el.contains(e));
 	}
 	gather() {
 		const Q = (q) => [...this.root.querySelectorAll(q)].filter((e) => e.offsetParent);
@@ -937,9 +1028,11 @@ class Dust {
 				continue;
 			}
 			s.flat = 0;
-			const w = this.w8,
-				old = w && w.from.contains(e);
-			if (w && !old && !s.born && (w.x - (w.way > 0 ? R.left : R.right)) * w.way < 0) {
+			const at = this.pageOf(e),
+				own = at > 0 ? this.pages[at] : null,
+				w = this.pages[at + 1],
+				old = at >= 0 && w?.dir > 0;
+			if (own && !s.born && (own.x - (own.way > 0 ? R.left : R.right)) * own.way < 0) {
 				for (const o of s.l) o.el.style.opacity = o.al = 0;
 				continue;
 			}
@@ -978,9 +1071,9 @@ class Dust {
 						o.vr += w.way * Math.random() * 0.12;
 					}
 					if (near && sp > 1) {
-						o.vx += p.vx * near * 0.05;
-						o.vy += p.vy * near * 0.05;
-						o.vr += p.vx * near * 0.0011;
+						o.vx += p.vx * near * 0.05 * this.beat;
+						o.vy += p.vy * near * 0.05 * this.beat;
+						o.vr += p.vx * near * 0.0011 * this.beat;
 					}
 					for (let k = 0; k < this.steps; k++) {
 						o.vx = (o.vx + (gx - o.x) * 0.055) * 0.84;
@@ -1332,12 +1425,13 @@ class Dust {
 		this.edge();
 		const W = innerWidth,
 			H = innerHeight,
-			D = this.tall ? 1 : Math.min(this.top, devicePixelRatio || 1),
+			sharp = this.tall ? 1 : Math.min(this.top, devicePixelRatio || 1),
+			D = this.soft ? Soft.scale(W, H, sharp) : sharp,
 			c = this.cv,
 			p = this.p,
 			still = this.off || this.tall,
 			q = still ? 0 : 1 - this.acc / STEP,
-			sp = Math.min(46, Math.hypot(p.vx, p.vy)),
+			sp = Math.min(60, Math.hypot(p.vx, p.vy)),
 			T = (now - this.t0) / 1000;
 		if (c.width !== Math.round(W * D) || c.height !== Math.round(H * D)) {
 			c.width = Math.round(W * D);
@@ -1350,11 +1444,7 @@ class Dust {
 		this.letters(T, still, sp, q);
 		this.light(T);
 		if (this.gl) this.paint(W, H, D, q, now, fresh);
-		else if (fresh) this.paint2d(W, H, D, now);
-		for (let i = 0; i < this.steps; i++) {
-			p.vx *= 0.8;
-			p.vy *= 0.8;
-		}
+		else if (fresh) this.paintSoft(W, H, D, now);
 	}
 	// One step of the world: moves every grain and lists it for the graphics card.
 	step(now, W, H, T, sp, still) {
@@ -1385,7 +1475,7 @@ class Dust {
 				(r < 1 ? r * 255 : 255);
 			k += SIZE;
 		};
-		const RAD = 130,
+		const RAD = 170,
 			R2 = RAD * RAD,
 			gx = p.on ? (p.x / W - 0.5) * 0.42 : Math.sin(T * 0.6) * 0.1,
 			gy = p.on ? (p.y / H - 0.5) * 0.34 : Math.cos(T * 0.5) * 0.08,
@@ -1406,8 +1496,9 @@ class Dust {
 		for (const s of this.sw) {
 			this.aim(s);
 			const { x, y, vx, vy, tx, ty, z, lag, ox, oy } = s,
-				wx8 = this.w8 ? this.w8.x : -1e6,
-				way8 = this.w8 ? this.w8.way : 0,
+				edge8 = this.pages.at(-1),
+				wx8 = edge8 ? edge8.x : -1e6,
+				way8 = edge8 ? Math.sign(edge8.vx) : 0,
 				n = Math.round(
 					s.n *
 						(this.tall ? 1 : this.q) *
@@ -1512,15 +1603,15 @@ class Dust {
 							const d = Math.sqrt(d2) + 0.01,
 								f = 1 - d / RAD,
 								q = f * f * (0.6 + 0.8 * (((i * 37) % 100) / 100));
-							ax += (dx / d) * q * sp * 0.15 + pvx * q * 0.1;
-							ay += (dy / d) * q * sp * 0.15 + pvy * q * 0.1;
+							ax += (dx / d) * q * sp * 0.2 + pvx * q * 0.2;
+							ay += (dy / d) * q * sp * 0.2 + pvy * q * 0.2;
 						}
 						if (way8 && Math.abs(xi - wx8) < 80) {
 							ax += way8 * 1.5;
 							ay += (((i * 31) % 17) / 17 - 0.5) * 1.5;
 						}
-						const ux = (vx[i] + ax) * 0.895,
-							uy = (vy[i] + ay) * 0.895;
+						const ux = (vx[i] + ax) * 0.915,
+							uy = (vy[i] + ay) * 0.915;
 						vx[i] = ux;
 						vy[i] = uy;
 						x[i] = xi + ux;
@@ -1702,24 +1793,22 @@ class Dust {
 		// The bed is drawn between what lies under it and what floats above it.
 		this.under = k / SIZE;
 		if (this.X.rb) this.band.draw(this.X.rb, this, T, still, put);
-		if (this.w8) {
-			const w = this.w8;
-			for (const o of this.brushed) {
-				const y = o.y * H,
-					torn = (noise(y * 0.012, w.t * 0.01) - 0.5) * 90 + o.h,
-					back = o.d * 230 * Math.sin(w.f * Math.PI);
+		for (const w of this.pages.slice(1)) {
+			// The trail follows the movement, also when it turns around.
+			const back = 230 * Math.sin(w.f * Math.PI) * w.way * w.v * 640;
+			this.brushed.forEach((o, i) =>
 				put(
-					w.x + torn - back * w.way,
-					y + Math.sin(o.c * 40 + T * 5) * o.d * 16,
-					0,
+					w.x + w.torn[i] - back * o.d,
+					o.y * H + Math.sin(o.c * 40 + T * 5) * o.d * 16,
+					w.vx,
 					0,
 					o.s,
 					1,
 					0.72 + o.c * 0.2,
 					0.42 + o.c * 0.36,
 					Math.min(1, (1 - o.d) * (0.5 + o.c * 0.7)),
-				);
-			}
+				),
+			);
 		}
 		for (const m of this.motes) {
 			let ux = 0,
@@ -1879,39 +1968,64 @@ class Dust {
 		}
 		g.drawArrays(g.POINTS, this.under, this.k / SIZE - this.under);
 	}
-	// Without a graphics card: the same grains as plain squares.
-	paint2d(W, H, D, now) {
-		const g = this.g,
+	// Without a graphics card: the same picture, made by the processor.
+	paintSoft(W, H, D, now) {
+		const soft = this.soft,
 			B = this.buf,
-			C = this.ink;
-		g.setTransform(D, 0, 0, D, 0, 0);
-		g.clearRect(0, 0, W, H);
+			C = this.ink,
+			p = this.p,
+			still = this.off || this.tall,
+			under = this.under * SIZE,
+			some = (from, to) => {
+				for (let i = from; i < to; i += SIZE) {
+					let c = C[i + 5],
+						a = c >>> 24;
+					const x = B[i],
+						y = B[i + 1],
+						s = B[i + 4];
+					// The light around the pointer.
+					if (s > 0 && p.on) {
+						const dx = x - p.x,
+							dy = y - p.y,
+							d2 = dx * dx + dy * dy;
+						if (d2 < 44100) {
+							const e = Math.sqrt(d2) / 210,
+								l = (1 - e * e * (3 - 2 * e)) * p.on,
+								m = l * 0.75,
+								r = c & 255,
+								g = (c >> 8) & 255,
+								b = (c >> 16) & 255;
+							c = (r + (255 - r) * m) | ((g + (247 - g) * m) << 8) | ((b + (230 - b) * m) << 16);
+							a = Math.min(255, a * (1 + l * 0.9));
+						}
+					}
+					soft.grain(x * D, y * D, (s < 0 ? -s : s) * D, c, a + 1);
+				}
+			};
+		soft.start(this.cv.width, this.cv.height);
+		some(0, under);
 		if (!this.tall) {
 			this.bedding(W, H);
-			const b = this.bed;
+			const b = this.bed,
+				ox = still ? 0 : this.tx * 14,
+				oy = still ? 0 : this.ty * 14;
 			for (let i = 0; i < b.length; i += 3) {
 				let h = 0;
 				for (const q of this.rip) {
 					const e = Math.abs(Math.hypot(b[i] - q.x, b[i + 1] - q.y) - (now - q.t) * 0.75);
 					if (e < 60) h = Math.max(h, (1 - e / 60) * (1 - (now - q.t) / 1500) * q.p);
 				}
-				g.globalAlpha = Math.min(1, b[i + 2] + h * 0.75);
-				g.fillStyle = h > 0.02 ? "#ffcf8a" : "#80add6";
-				g.fillRect(b[i], b[i + 1], 1.2, 1.2);
+				soft.grain(
+					(b[i] + ox) * D,
+					(b[i + 1] + oy) * D,
+					(1.05 + h * 0.9) * D,
+					(127 + h * 128) | ((173 + h * 36) << 8) | ((214 - h * 76) << 16),
+					Math.min(256, (b[i + 2] + h * 0.75) * 256),
+				);
 			}
 		}
-		let last = -1;
-		for (let i = 0; i < this.k; i += SIZE) {
-			const c = C[i + 5];
-			if ((c & 0xffffff) !== last) {
-				last = c & 0xffffff;
-				g.fillStyle = `rgb(${c & 255},${(c >> 8) & 255},${(c >> 16) & 255})`;
-			}
-			g.globalAlpha = (c >>> 24) / 255;
-			const z = Math.abs(B[i + 4]) * 1.15;
-			g.fillRect(B[i], B[i + 1], z, z);
-		}
-		g.globalAlpha = 1;
+		some(under, this.k);
+		soft.show();
 	}
 	// Works out everything the site will show, a few milliseconds at a time, so nothing has to be made later.
 	async warm(tell) {
@@ -1934,20 +2048,28 @@ class Dust {
 		for (const e of this.root.querySelectorAll("canvas[data-mini]"))
 			add(e.dataset.kind, e.dataset.seed, Number(e.dataset.n) || 700);
 		const all = jobs.length + 6;
-		await this.ahead(jobs, (i) => tell(i / all));
+		await this.ahead(jobs, tell && ((i) => tell(i / all)));
 		for (let i = 0; i < 6; i++) {
 			pressed(i);
-			tell((jobs.length + i + 1) / all);
+			tell?.((jobs.length + i + 1) / all);
 			await new Promise((done) => setTimeout(done));
 		}
 	}
-	async ahead(jobs, tell = () => {}) {
+	// Behind a page somebody is using, only spare moments are taken.
+	async ahead(jobs, tell) {
 		if (this.off) return;
-		const rest = () => new Promise((done) => setTimeout(done));
+		const rest = () =>
+			new Promise((done) => {
+				if (tell) setTimeout(() => done(5));
+				else if (window.requestIdleCallback)
+					requestIdleCallback((d) => done(Math.max(1, Math.min(5, d.timeRemaining()))), {
+						timeout: 400,
+					});
+				else setTimeout(() => done(2), 40);
+			});
 		for (const [i, [kind, seed, n = innerWidth < 600 ? 8500 : 16500]] of jobs.entries()) {
-			while (!shape(kind, seed, n, performance.now() + 5)) await rest();
-			tell(i + 1);
-			await rest();
+			while (!shape(kind, seed, n, performance.now() + (await rest())));
+			tell?.(i + 1);
 		}
 	}
 }
