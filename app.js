@@ -1,5 +1,5 @@
-import { enter, hasPass, read, scan, send, sharedLink } from "./api.js?v=3";
-import { Dust, shape } from "./dust.js?v=3";
+import { enter, hasPass, read, scan, send, sharedLink } from "./api.js?v=4";
+import { Dust, shape } from "./dust.js?v=4";
 
 const $ = (id) => document.getElementById(id);
 const all = (q, from = document) => [...from.querySelectorAll(q)];
@@ -389,7 +389,10 @@ const WHY = {
 };
 const SURE = {
 	"Made with AI": { high: ["We’re very sure.", 5], medium: ["We’re fairly sure.", 4] },
-	"Probably AI": { medium: ["Likely, but not certain.", 3], low: ["The signs don’t agree.", 2] },
+	"Probably AI": {
+		medium: ["Likely, but not certain.", 3],
+		low: ["It leans that way, no more.", 2],
+	},
 	"Probably not AI": {
 		high: ["We’re very sure.", 5],
 		medium: ["We’re fairly sure.", 4],
