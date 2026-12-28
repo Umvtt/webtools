@@ -555,7 +555,7 @@ body {
 	color: #c6d5e0;
 	white-space: nowrap;
 }
-.sc[inert] {
+.sc[inert]:not(.leave) {
 	opacity: 0.3;
 }
 .sc {
@@ -1117,9 +1117,6 @@ body {
 	width: 0;
 	border-radius: 999px;
 	background: #ffb24a;
-	transition:
-		transform 0.42s cubic-bezier(0.3, 1.25, 0.4, 1),
-		width 0.42s cubic-bezier(0.3, 1.1, 0.4, 1);
 }
 .sc {
 	padding-top: calc(max(10px, 1.8cqh) + 52px + clamp(8px, 1.8cqh, 20px));

@@ -1,4 +1,6 @@
-// Everything that moves: the dust, the letters, the light on the buttons and the sound. Drawing only.
+// Everything that moves: the dust, the letters and the light on the buttons. Drawing only.
+import { Sound } from "./sound.js?v=2";
+
 const hash = (x, y) => {
 	const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
 	return s - Math.floor(s);
@@ -169,6 +171,51 @@ function shape(kind, seed, n) {
 	SHAPES.set(key, o);
 	return o;
 }
+// The print a click leaves: real ridges, pressed harder in some places than others, with pores and a worn edge.
+const PRESSED = [];
+function pressed(k) {
+	if (PRESSED[k]) return PRESSED[k];
+	const n = 1500,
+		o = new Float32Array(n * 6),
+		t = traits("press" + Math.random());
+	Object.assign(t, {
+		f: 6.4 + Math.random() * 1.8,
+		cx: 0,
+		cy: 0.1,
+		lean: t.lean * 0.5,
+		cut: false,
+	});
+	for (let i = 0; i < n; i++) {
+		let u = 0,
+			v = 0,
+			push = 0;
+		for (let q = 0; q < 160; q++) {
+			u = Math.random() * 1.44 - 0.72;
+			v = Math.random() * 2 - 1;
+			push = 0.3 + 0.7 * noise(u * 2.6 + t.o, v * 2.6 + 9);
+			const rim = 1 - Math.hypot(u / 0.72, v);
+			if (
+				Math.random() < Math.min(1, rim * 3.2 + 0.12) * (0.35 + push * 0.65) &&
+				noise(u * 34 + t.o, v * 34) < 0.7 &&
+				skin(u, v, t)
+			)
+				break;
+		}
+		const r = Math.hypot(u / 0.72, v);
+		o.set(
+			[
+				u,
+				v,
+				push * (0.45 + Math.random() * 0.55),
+				r * 0.09 + Math.random() * 0.04,
+				0.55 + Math.random() ** 2 * 0.95,
+				0.34 + noise(u * 3 + 40, v * 3 + t.o) * 0.5 + Math.random() * 0.22,
+			],
+			i * 6,
+		);
+	}
+	return (PRESSED[k] = o);
+}
 // A point part of the way round a rounded box.
 function rim(r, rad, s) {
 	const w = r.w - 2 * rad,
@@ -192,82 +239,6 @@ function rim(r, rad, s) {
 	if (d < h) return [r.x, r.y + r.h - rad - d];
 	d -= h;
 	return arc(r.x + rad, r.y + rad, Math.PI + d / rad);
-}
-class Sound {
-	start() {
-		if (!this.c) {
-			const A = window.AudioContext || window.webkitAudioContext;
-			if (!A) return;
-			const c = (this.c = new A()),
-				b = c.createBuffer(1, c.sampleRate * 2, c.sampleRate),
-				d = b.getChannelData(0);
-			for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-			this.buf = b;
-			this.out = c.createGain();
-			this.out.gain.value = 0.5;
-			this.out.connect(c.destination);
-			const n = c.createBufferSource();
-			n.buffer = b;
-			n.loop = true;
-			this.f = c.createBiquadFilter();
-			this.f.type = "bandpass";
-			this.f.Q.value = 0.7;
-			this.f.frequency.value = 2400;
-			this.g = c.createGain();
-			this.g.gain.value = 0;
-			n.connect(this.f);
-			this.f.connect(this.g);
-			this.g.connect(this.out);
-			n.start();
-		}
-		this.c.resume();
-		this.on = true;
-	}
-	stop() {
-		this.on = false;
-		if (this.c) this.c.suspend();
-	}
-	brush(sp) {
-		if (this.on) {
-			const t = this.c.currentTime;
-			this.g.gain.setTargetAtTime(Math.min(0.16, sp * 0.005), t, 0.05);
-			this.f.frequency.setTargetAtTime(1500 + sp * 70, t, 0.08);
-		}
-	}
-	puff(p) {
-		if (!this.on) return;
-		const c = this.c,
-			t = c.currentTime,
-			n = c.createBufferSource(),
-			f = c.createBiquadFilter(),
-			g = c.createGain();
-		n.buffer = this.buf;
-		f.type = "lowpass";
-		f.frequency.setValueAtTime(500 + p * 160, t);
-		f.frequency.exponentialRampToValueAtTime(120, t + 0.5);
-		g.gain.setValueAtTime(0.03 + p * 0.016, t);
-		g.gain.exponentialRampToValueAtTime(0.001, t + 0.55);
-		n.connect(f);
-		f.connect(g);
-		g.connect(this.out);
-		n.start(t, Math.random());
-		n.stop(t + 0.6);
-	}
-	tone(a, b, len, vol) {
-		if (!this.on) return;
-		const c = this.c,
-			t = c.currentTime,
-			o = c.createOscillator(),
-			g = c.createGain();
-		o.frequency.setValueAtTime(a, t);
-		o.frequency.exponentialRampToValueAtTime(b, t + len);
-		g.gain.setValueAtTime(vol, t);
-		g.gain.exponentialRampToValueAtTime(0.001, t + len);
-		o.connect(g);
-		g.connect(this.out);
-		o.start(t);
-		o.stop(t + len);
-	}
 }
 const VS =
 	"attribute vec2 p;attribute vec2 s;attribute vec4 c;uniform vec2 r;uniform vec3 m;uniform float d;varying vec4 k;varying float z;void main(){gl_Position=vec4(p.x/r.x*2.-1.,1.-p.y/r.y*2.,0.,1.);z=s.x*d;gl_PointSize=z*2.+2.;float l=1.-smoothstep(0.,210.,distance(p,m.xy));l*=m.z*s.y;k=vec4(mix(c.rgb,vec3(1.,.97,.9),l*.75),min(1.,c.a*(1.+l*.9)));}";
@@ -336,6 +307,8 @@ class Ribbon {
 			hot = el.dataset.hot === "" || el.dataset.hot === undefined ? -1 : Number(el.dataset.hot),
 			n = Math.round(this.n * d.q),
 			sweep = (((T * 0.13) % 1.5) - 0.25) * r.width,
+			w8 = d.w8,
+			side = w8 ? (el.closest(".leave") ? -1 : 1) * w8.way : 1,
 			big = Math.max(1, Math.min(1.4, r.height / 120)) / Math.sqrt(d.q);
 		this.h = this.h || [0, 0, 0, 0];
 		for (let j = 0; j < 4; j++)
@@ -379,6 +352,7 @@ class Ribbon {
 				Q = C[a + 1],
 				edge = Math.min(1, f * 26, (1 - f) * 26),
 				lit = still ? 0 : Math.max(0, 1 - Math.abs(u - sweep) / 90),
+				seen = w8 ? Math.max(0, Math.min(1, ((w8.x - r.left - u) * side + 46) / 92)) : 1,
 				zone = Math.min(3, (f * 4) | 0),
 				on = this.h[zone];
 			put(
@@ -389,7 +363,7 @@ class Ribbon {
 				(P[0] + (Q[0] - P[0]) * t) / 255 + lit * 0.25,
 				(P[1] + (Q[1] - P[1]) * t) / 255 + lit * 0.25,
 				(P[2] + (Q[2] - P[2]) * t) / 255 + lit * 0.25,
-				Math.min(1, (0.28 + (i % 5) * 0.13) * (0.75 + on * 0.6) + lit * 0.35) * edge,
+				Math.min(1, (0.28 + (i % 5) * 0.13) * (0.75 + on * 0.6) + lit * 0.35) * edge * seen,
 			);
 		}
 	}
@@ -412,13 +386,11 @@ class Dust {
 			cv: canvas,
 			glow,
 			off,
-			top: 1.6,
-			busy: 0,
 			sw: [],
 			puffs: [],
+			prints: [],
+			top: 2,
 			q: 1,
-			ms: 16,
-			seen: 0,
 			fall: 1,
 			tx: 0,
 			ty: 0,
@@ -426,20 +398,21 @@ class Dust {
 			sound: new Sound(),
 			p: { x: -999, y: -999, vx: 0, vy: 0, on: 0, hold: 0 },
 		});
-		this.gl = canvas.getContext("webgl", {
-			alpha: true,
-			premultipliedAlpha: true,
-			antialias: false,
-		});
-		if (this.gl) this.initGL();
-		else this.g = canvas.getContext("2d");
-		this.lost = (e) => e.preventDefault();
+		// Only a truly weak machine starts with less. All others start with everything.
+		if ((navigator.hardwareConcurrency || 8) <= 2 && (navigator.deviceMemory || 8) <= 2) {
+			this.top = 1;
+			this.q = 0.7;
+		}
+		this.lost = (e) => {
+			e.preventDefault();
+			// A graphics driver can restart. If the picture isn't given back, start a new one.
+			setTimeout(() => this.gl?.isContextLost() && !this.dead && this.renew(), 1500);
+		};
 		this.back = () => {
 			this.initGL();
 			this.wake();
 		};
-		canvas.addEventListener("webglcontextlost", this.lost);
-		canvas.addEventListener("webglcontextrestored", this.back);
+		this.paper(canvas);
 		this.halo = Array.from({ length: innerWidth < 700 ? 800 : 1800 }, () => ({
 			a: Math.random() * 6.283,
 			r: 1 + gauss() * 0.09,
@@ -474,7 +447,8 @@ class Dust {
 		};
 		this.offs = [];
 		this.wake = () => {
-			this.till = performance.now() + (this.tall ? 6000 : 45000);
+			// With movement on, it never stops by itself. The browser pauses it while the tab is hidden.
+			this.till = this.tall || this.off ? performance.now() + 6000 : Infinity;
 			if (!this.raf) this.raf = requestAnimationFrame(this.tick);
 		};
 		this.tick = (now) => {
@@ -487,21 +461,14 @@ class Dust {
 				this.acc -= 16.67;
 				this.steps++;
 			}
-			if (!this.off && ++this.seen > 120 && gap > 0 && gap < 120) {
-				this.ms += (gap - this.ms) * 0.04;
-				if (this.ms > 30) {
-					if (this.top > 1) {
-						this.top = 1;
-						this.ms = 17;
-					} else if (this.q > 0.5) {
-						this.q -= 0.1;
-						this.ms = 17;
-					}
-				}
+			if (!this.off && gap > 0 && gap < 1000) this.watch(gap);
+			try {
+				this.frame(now);
+			} catch (e) {
+				// One bad frame must not end all movement.
+				if (!this.hurt) console.error(e);
+				this.hurt = true;
 			}
-			const t0 = performance.now();
-			this.frame(now);
-			this.busy += (performance.now() - t0 - this.busy) * 0.08;
 			if (performance.now() < this.till) this.raf = requestAnimationFrame(this.tick);
 		};
 		on(document, "pointermove", (e) => this.move(e), { passive: true });
@@ -539,6 +506,8 @@ class Dust {
 		on(document.documentElement, "pointerleave", () => {
 			this.p.on = 0;
 			this.p.hold = 0;
+			this.p.vx = this.p.vy = 0;
+			this.sound.brush(0);
 			this.p.x = this.p.y = -999;
 			this.lock = null;
 			this.wake();
@@ -558,27 +527,66 @@ class Dust {
 			});
 		this.sync();
 	}
-	// How this device copes with everything switched on: 2 strong, 1 fine, 0 slow. Runs here, and nothing is sent anywhere.
-	async test(ms) {
-		const from = performance.now(),
-			gaps = [];
-		let last = from;
+	paper(canvas, flat) {
+		this.cv = canvas;
+		canvas.addEventListener("webglcontextlost", this.lost);
+		canvas.addEventListener("webglcontextrestored", this.back);
+		this.gl =
+			!flat &&
+			canvas.getContext("webgl", { alpha: true, premultipliedAlpha: true, antialias: false });
+		if (this.gl) this.initGL();
+		else this.g = canvas.getContext("2d");
+	}
+	renew() {
+		this.renewed = (this.renewed || 0) + 1;
+		const c = this.cv.cloneNode();
+		this.cv.replaceWith(c);
+		this.paper(c, this.renewed > 2);
 		this.wake();
-		while (performance.now() - from < ms) {
-			await new Promise((f) => requestAnimationFrame(f));
-			const n = performance.now();
-			if (!document.hidden && n - from > ms * 0.35) gaps.push(n - last);
-			last = n;
+	}
+	// Draws less only if this machine really can't keep up AND drawing less really helps.
+	// A browser that saves energy at 30 frames a second is slow too, but not because of us.
+	watch(gap) {
+		const w = (this.w ??= { n: -90, sum: 0, good: 0, dead: {}, back: {} });
+		if (++w.n <= 0) return;
+		w.sum += gap;
+		if (w.sum < 4000) return;
+		const mid = w.sum / w.n,
+			STEPS = { top: [2, 1.5, 1], q: [1, 0.7, 0.5] };
+		w.n = -10;
+		w.sum = 0;
+		if (w.trial) {
+			const { k, was, before } = w.trial;
+			w.trial = null;
+			if (mid > before * 0.87) {
+				this[k] = was;
+				w.dead[k] = true;
+			}
+			return;
 		}
-		gaps.sort((a, b) => a - b);
-		const mid = gaps[gaps.length >> 1] || 16,
-			few = (navigator.hardwareConcurrency || 8) <= 2 && (navigator.deviceMemory || 8) <= 2,
-			level = mid > 45 || (mid > 30 && few) ? 0 : mid < 22 && this.busy < 7 ? 2 : 1;
-		this.top = [1, 1.6, 2][level];
-		if (!level) this.q = 0.6;
-		this.ms = 17;
-		this.seen = 0;
-		return level;
+		const less = (k) => STEPS[k].find((v) => v < this[k]),
+			sharp = (devicePixelRatio || 1) > 1,
+			k =
+				mid > 34 && sharp && !w.dead.top && less("top")
+					? "top"
+					: mid > 55 && !w.dead.q && less("q")
+						? "q"
+						: "";
+		if (k) {
+			w.trial = { k, was: this[k], before: mid };
+			this[k] = less(k);
+			w.good = 0;
+		} else if (mid < 22 && ++w.good > 6) {
+			// Whatever kept the machine busy is over: bring it back, twice at most.
+			w.good = 0;
+			for (const b of ["q", "top"]) {
+				const more = STEPS[b].findLast((v) => v > this[b]);
+				if (more && (w.back[b] = (w.back[b] || 0) + 1) < 3) {
+					this[b] = more;
+					break;
+				}
+			}
+		}
 	}
 	stop() {
 		this.dead = 1;
@@ -623,7 +631,7 @@ class Dust {
 			p.vx = p.vx * 0.5 + (e.clientX - p.x) * 0.5;
 			p.vy = p.vy * 0.5 + (e.clientY - p.y) * 0.5;
 			const sp = Math.hypot(p.vx, p.vy);
-			this.sound.brush(sp);
+			this.sound.brush(sp, e.clientX);
 			const from = this.p,
 				n = this.cl ? Math.min(6, sp / 5) : 0;
 			for (let i = 0; i < n && this.puffs.length < 420; i++) {
@@ -653,7 +661,8 @@ class Dust {
 		if (b !== this.lock) {
 			this.lock = b;
 			if (b) {
-				this.sound.tone(1500, 1100, 0.05, 0.05);
+				const r = b.getBoundingClientRect();
+				this.sound.hover(r.left + r.width / 2);
 				this.hop(b);
 			}
 		}
@@ -688,7 +697,7 @@ class Dust {
 		}
 		return m;
 	}
-	blast(x, y, pow, btn) {
+	blast(x, y, pow, btn, loud = true) {
 		if (this.off) return;
 		if (this.X.rb) this.band.push(x, y, pow, this.X.rb);
 		for (const s of this.sw)
@@ -737,16 +746,13 @@ class Dust {
 			for (let r = 1; r <= 3; r++) {
 				const n = 12 + r * 8,
 					v = pow * 0.17 * r;
-				for (let i = 0; i < n; i++) {
-					const a = ((i + (r % 2) * 0.5) / n) * 6.2832;
-					this.puffs.push({
-						x,
-						y,
-						vx: Math.cos(a) * v,
-						vy: Math.sin(a) * v,
-						l: 1,
-						s: 2.3 - r * 0.4,
-					});
+				for (let i = 0; i < n / 2; i++) {
+					const a = ((i + Math.random()) / n) * 6.2832,
+						f = v * (0.55 + Math.random() * 0.6),
+						s = (2.1 - r * 0.4) * (0.6 + Math.random() * 0.7);
+					// Always two, opposite each other: uneven like dust, but never lopsided.
+					for (const k of [-1, 1])
+						this.puffs.push({ x, y, vx: Math.cos(a) * f * k, vy: Math.sin(a) * f * k, l: 1, s });
 				}
 			}
 		this.rip.push({ x, y, t: performance.now(), p: Math.min(1, pow / 16) });
@@ -762,26 +768,60 @@ class Dust {
 				o.vr += (dx > 0 ? 1 : -1) * f * 0.012;
 			}
 		if (pow < 14 && !btn && this.clear(x, y) > 34) {
-			for (let r = 1; r <= 5; r++) {
-				const n = r * 16;
-				for (let i = 0; i < n; i++) {
-					const a = (i / n) * 6.2832;
-					this.puffs.push({
-						x,
-						y,
-						cx: x,
-						cy: y,
-						ux: Math.cos(a) * r * 5.4,
-						uy: Math.sin(a) * r * 6.4,
-						age: 0,
-						l: 1,
-						s: 1.35,
-					});
-				}
-			}
+			this.turnOf = ((this.turnOf || 0) + 1) % 6;
+			this.prints.push({
+				x,
+				y,
+				o: pressed(this.turnOf),
+				a: (Math.random() - 0.5) * 0.7,
+				age: 0,
+			});
+			if (this.prints.length > 5) this.prints.shift();
 		}
-		this.sound.puff(pow);
+		if (loud) this.sound.press(pow, x, Boolean(btn));
 		this.wake();
+	}
+	// One page wipes the other away, like a brush over dust. Text, buttons and dust share one edge.
+	wipe(from, to, way) {
+		this.w8 = { from, to, way, t: performance.now(), x: way > 0 ? -90 : innerWidth + 90 };
+		from.inert = true;
+		from.classList.add("leave");
+		this.brushed ??= Array.from({ length: 3600 }, () => ({
+			y: Math.random(),
+			d: Math.random() ** 2.4,
+			s: 0.7 + Math.random() ** 2 * 1.9,
+			c: Math.random(),
+			h: gauss() * 9,
+		}));
+		this.edge();
+		this.wake();
+	}
+	edge() {
+		const w = this.w8;
+		if (!w) return;
+		const f = Math.min(1, (performance.now() - w.t) / 640),
+			e = f < 0.5 ? 2 * f * f : 1 - (2 - 2 * f) ** 2 / 2,
+			full = innerWidth + 180;
+		w.f = f;
+		w.x = w.way > 0 ? -90 + full * e : innerWidth + 90 - full * e;
+		if (f === 1) return this.land();
+		const a = `${(w.x - 46).toFixed(1)}px`,
+			b = `${(w.x + 46).toFixed(1)}px`,
+			left = `linear-gradient(90deg,#000 ${a},transparent ${b})`,
+			right = `linear-gradient(90deg,transparent ${a},#000 ${b})`;
+		w.to.style.maskImage = w.way > 0 ? left : right;
+		w.from.style.maskImage = w.way > 0 ? right : left;
+	}
+	// Ends a wipe at once, also when the next click comes before it is done.
+	land() {
+		const w = this.w8;
+		if (!w) return;
+		this.w8 = null;
+		w.to.style.maskImage = w.from.style.maskImage = "";
+		w.from.classList.remove("leave");
+		w.from.inert = false;
+		w.from.hidden = true;
+		this.sync();
 	}
 	gather() {
 		const Q = (q) => [...this.root.querySelectorAll(q)].filter((e) => e.offsetParent);
@@ -840,6 +880,12 @@ class Dust {
 				continue;
 			}
 			s.flat = 0;
+			const w = this.w8,
+				old = w && w.from.contains(e);
+			if (w && !old && !s.born && (w.x - (w.way > 0 ? R.left : R.right)) * w.way < 0) {
+				for (const o of s.l) o.el.style.opacity = 0;
+				continue;
+			}
 			if (!s.born) {
 				s.born = T;
 				for (const o of s.l) {
@@ -866,6 +912,12 @@ class Dust {
 				const gy =
 						Math.sin(T * 1.7 + i * 0.5 + s.ph) * o.h * (quiet ? 0.006 : 0.015) - near * o.h * 0.17,
 					gx = ((near * dx) / d) * o.h * 0.09;
+				if (old && o.gone !== w && (w.x - X) * w.way > -50) {
+					o.gone = w;
+					o.vx += w.way * (9 + Math.random() * 9);
+					o.vy += gauss() * 9;
+					o.vr += w.way * Math.random() * 0.12;
+				}
 				if (near && sp > 1) {
 					o.vx += p.vx * near * 0.05;
 					o.vy += p.vy * near * 0.05;
@@ -906,12 +958,12 @@ class Dust {
 			e.style.fontStretch = w.toFixed(1) + "%";
 		});
 	}
-	impact() {
+	impact(verdict) {
 		const s = this.sw[0];
 		this.sync();
-		if (this.off || this.tall) return;
-		if (s) this.blast(s.cx || innerWidth * 0.75, s.cy || 300, 30);
-		this.sound.tone(105, 38, 0.45, 0.5);
+		if (this.off || this.tall) return this.sound.verdict(verdict);
+		if (s) this.blast(s.cx || innerWidth * 0.75, s.cy || 300, 30, null, false);
+		this.sound.verdict(verdict);
 		const h = this.root.querySelector("[data-slam]");
 		if (h && h.animate)
 			h.animate(
@@ -1021,7 +1073,9 @@ class Dust {
 			this.sw = [];
 			if (!tall) this.fall = 1;
 		}
-		const all = [...this.root.querySelectorAll("[data-stage]")].filter((e) => e.offsetParent);
+		const all = [...this.root.querySelectorAll("[data-stage]")].filter(
+			(e) => e.offsetParent && !e.closest(".leave"),
+		);
 		this.gather();
 		this.stages = all;
 		if (tall) this.sw = all.map((el) => this.sw.find((s) => s.el === el) || this.make(11000, el));
@@ -1187,6 +1241,7 @@ class Dust {
 		}
 	}
 	frame(now) {
+		this.edge();
 		const W = innerWidth,
 			H = innerHeight,
 			D = this.tall ? 1 : Math.min(this.top, devicePixelRatio || 1),
@@ -1197,7 +1252,8 @@ class Dust {
 			c.width = Math.round(W * D);
 			c.height = Math.round(H * D);
 		}
-		const total = this.sw.reduce((a, s) => a + s.n, 0) + 34000;
+		const total =
+			this.sw.reduce((a, s) => a + s.n, 0) + 60000 + this.puffs.length + this.prints.length * 1500;
 		if (!this.buf || this.buf.length < total * 8) this.buf = new Float32Array(total * 8);
 		const B = this.buf;
 		let k = 0;
@@ -1226,6 +1282,8 @@ class Dust {
 		for (const s of this.sw) {
 			this.aim(s);
 			const { x, y, vx, vy, tx, ty, z, lag } = s,
+				wx8 = this.w8 ? this.w8.x : -1e6,
+				way8 = this.w8 ? this.w8.way : 0,
 				n = Math.round(
 					s.n *
 						(this.tall ? 1 : this.q) *
@@ -1331,6 +1389,10 @@ class Dust {
 								q = f * f * (0.6 + 0.8 * (((i * 37) % 100) / 100));
 							ax += (dx / d) * q * sp * 0.15 + p.vx * q * 0.1;
 							ay += (dy / d) * q * sp * 0.15 + p.vy * q * 0.1;
+						}
+						if (way8 && Math.abs(x[i] - wx8) < 80) {
+							ax += way8 * 1.5;
+							ay += (((i * 31) % 17) / 17 - 0.5) * 1.5;
 						}
 						vx[i] = (vx[i] + ax) * 0.895;
 						vy[i] = (vy[i] + ay) * 0.895;
@@ -1540,6 +1602,24 @@ class Dust {
 			}
 		}
 		if (this.X.rb) this.band.draw(this.X.rb, this, T, still, put);
+		if (this.w8) {
+			const w = this.w8;
+			for (const o of this.brushed) {
+				const y = o.y * H,
+					torn = (noise(y * 0.012, w.t * 0.01) - 0.5) * 90 + o.h,
+					back = o.d * 230 * Math.sin(w.f * Math.PI);
+				put(
+					w.x + torn - back * w.way,
+					y + Math.sin(o.c * 40 + T * 5) * o.d * 16,
+					o.s,
+					1,
+					1,
+					0.72 + o.c * 0.2,
+					0.42 + o.c * 0.36,
+					Math.min(1, (1 - o.d) * (0.5 + o.c * 0.7)),
+				);
+			}
+		}
 		this.letters(T, still, sp);
 		for (const m of this.motes) {
 			if (!still) {
@@ -1565,16 +1645,6 @@ class Dust {
 			put(m.x * W + m.dx, m.y * H + m.dy, m.s, 1, 0.75, 0.83, 0.89, 0.4);
 		}
 		this.puffs = this.puffs.filter((q) => {
-			if (q.age !== undefined) {
-				q.age += this.steps / 60;
-				const a = q.age,
-					g = Math.min(1, a / 0.22),
-					out = 1 - Math.pow(1 - g, 3) + Math.pow(Math.max(0, a - 0.5), 2) * 3.2,
-					al = a < 0.5 ? 1 : 1 - (a - 0.5) / 0.6;
-				if (al <= 0) return false;
-				put(q.cx + q.ux * out, q.cy + q.uy * out, q.s, 0, 1, 0.86, 0.6, al * 0.95);
-				return true;
-			}
 			q.l -= 0.022;
 			q.vx *= 0.94;
 			q.vy *= 0.94;
@@ -1582,6 +1652,39 @@ class Dust {
 			q.y += q.vy;
 			if (q.l <= 0) return false;
 			put(q.x, q.y, q.s, 0, 1, 0.8, 0.5, q.l * 0.8);
+			return true;
+		});
+		this.prints = this.prints.filter((q) => {
+			q.age += this.steps / 60;
+			if (q.age > 1.9) return false;
+			const { o } = q,
+				R = 47,
+				ca = Math.cos(q.a),
+				sa = Math.sin(q.a);
+			for (let i = 0; i < o.length; i += 6) {
+				const a = q.age - o[i + 3];
+				if (a <= 0) continue;
+				// The finger lands, spreads a little, and lifts. Then each grain lets go when it wants to.
+				const g = Math.min(1, a / 0.11),
+					big = R * (0.88 + 0.12 * (1 - (1 - g) ** 3)),
+					u = (o[i] * ca - o[i + 1] * sa) * big,
+					v = (o[i] * sa + o[i + 1] * ca) * big,
+					free = Math.max(0, q.age - o[i + 5]),
+					al = o[i + 2] * g * Math.max(0, 1 - free / 0.75);
+				if (al <= 0.01) continue;
+				const turn = noise(u * 0.03 + 7, v * 0.03 + q.a) * 6.283,
+					way = free * free * 46;
+				put(
+					q.x + u * (1 + free * free * 0.5) + Math.cos(turn) * way,
+					q.y + v * (1 + free * free * 0.5) + Math.sin(turn) * way,
+					o[i + 4],
+					0,
+					1,
+					0.74 + o[i + 2] * 0.18,
+					0.42 + o[i + 2] * 0.3,
+					al,
+				);
+			}
 			return true;
 		});
 		this.light(T);
@@ -1624,7 +1727,6 @@ class Dust {
 			p.vx *= 0.8;
 			p.vy *= 0.8;
 		}
-		if (sp < 1) this.sound.brush(0);
 	}
 }
 

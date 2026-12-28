@@ -1,5 +1,5 @@
-import { enter, hasPass, read, scan, send, sharedLink } from "./api.js";
-import { Dust, shape } from "./dust.js";
+import { enter, hasPass, read, scan, send, sharedLink } from "./api.js?v=2";
+import { Dust, shape } from "./dust.js?v=2";
 
 const $ = (id) => document.getElementById(id);
 const all = (q, from = document) => [...from.querySelectorAll(q)];
@@ -53,18 +53,42 @@ for (const b of all("[data-lab]")) {
 
 // ---- movement: on, unless the visitor turns it off. A device that asks for less gets one question.
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
-const chosen = keep.get("movement");
-const dust = new Dust(app, $("dust"), $("glow"), chosen ? chosen === "less" : calm.matches);
-function move(on, remember) {
+// Only a device that asks for less movement can start without it. The pause button counts for this visit.
+const visit = {
+	get: () => {
+		try {
+			return sessionStorage.getItem("paused");
+		} catch {
+			return null;
+		}
+	},
+	set: (v) => {
+		try {
+			sessionStorage.setItem("paused", v);
+		} catch {}
+	},
+};
+const chosen = calm.matches ? keep.get("calm") : "full";
+const dust = new Dust(
+	app,
+	$("dust"),
+	$("glow"),
+	visit.get() ? visit.get() === "yes" : chosen !== "full",
+);
+function move(on) {
+	dust.land();
 	dust.off = !on;
 	dust.puffs = [];
+	dust.prints = [];
 	app.classList.toggle("off", !on);
 	$("motion").setAttribute("aria-pressed", on);
-	if (remember) keep.set("movement", on ? "full" : "less");
 	dust.sync();
 }
 move(!dust.off);
-$("motion").onclick = () => move(dust.off, true);
+$("motion").onclick = () => {
+	move(dust.off);
+	visit.set(dust.off ? "yes" : "no");
+};
 $("sound").onclick = () => {
 	const on = !dust.sound.on;
 	if (on) dust.sound.start();
@@ -119,29 +143,54 @@ let screen = "door";
 let run = 0; // every new visit to a screen makes older work stop
 function show(name, focus = true) {
 	run++;
+	dust.land();
+	const [from, to] = [screen, name];
 	screen = name;
 	shut(false);
-	for (const s of all(".sc")) s.hidden = s.id !== name;
+	// The door opens with a burst and a verdict lands with a bang. Every other change is one page brushed over the next.
+	const brush = from !== to && from !== "door" && to !== "result" && !dust.off && !dust.tall;
+	for (const s of all(".sc")) s.hidden = s.id !== to && !(brush && s.id === from);
+	if (brush) {
+		const way = TABS.indexOf(to) < TABS.indexOf(from) ? -1 : 1;
+		dust.wipe($(from), $(to), way);
+		if (TABS.includes(to)) dust.sound.turn(way, TABS.indexOf(to) + 2);
+	}
+	dust.sound.pour(to === "scan");
 	$("bar").hidden = name === "door";
 	mark();
 	dust.sync();
 	const h = $(name).querySelector("h1");
 	if (focus && h) h.focus({ preventScroll: true });
 }
-function mark() {
+// The highlight stretches out to the new tab, then lets go of the old one.
+function mark(e) {
 	const m = document.querySelector(".mark");
+	const was = [m.offsetWidth, new DOMMatrix(getComputedStyle(m).transform).e];
+	let to = [0, was[1] + was[0] / 2];
 	for (const t of all("[data-tab]")) {
 		const on = t.dataset.tab === screen;
-		if (on) {
-			t.setAttribute("aria-current", "page");
-			m.style.width = `${t.offsetWidth}px`;
-			m.style.transform = `translateX(${t.offsetLeft}px)`;
-		} else t.removeAttribute("aria-current");
+		if (on) to = [t.offsetWidth, t.offsetLeft];
+		if (on) t.setAttribute("aria-current", "page");
+		else t.removeAttribute("aria-current");
 	}
-	if (!TABS.includes(screen)) m.style.width = "0";
+	const at = ([w, x]) => ({ width: `${w}px`, transform: `translateX(${x}px)` });
+	if (!was[0]) was[1] = to[1] + to[0] / 2;
+	Object.assign(m.style, at(to));
+	for (const a of m.getAnimations()) a.cancel();
+	if (e || dust.off || (was[0] === to[0] && was[1] === to[1])) return;
+	const left = Math.min(was[1], to[1]);
+	const both = [Math.max(was[1] + was[0], to[1] + to[0]) - left, left];
+	m.animate(
+		[
+			{ ...at(was), easing: "cubic-bezier(.5,0,.4,1)" },
+			{ ...at(both), offset: 0.45, easing: "cubic-bezier(.3,.8,.3,1)" },
+			at(to),
+		],
+		520,
+	);
 }
 addEventListener("resize", mark);
-document.fonts?.ready.then(mark);
+document.fonts?.ready.then(() => mark(true));
 
 const HOME = location.pathname;
 const go = (to) => {
@@ -200,11 +249,13 @@ async function door(must = false) {
 		});
 	if (calm.matches && !chosen && !must) {
 		say.textContent = "Your device asks for less movement. This site is made of it.";
-		move((await pick("doorcalm", "full", "less")) === "full", true);
+		const wish = await pick("doorcalm", "full", "less");
+		keep.set("calm", wish);
+		move(wish === "full");
 	}
 	say.textContent = "Checking your browser.";
 	part = 0.55;
-	const speed = dust.off || must ? null : dust.test(1500).then((level) => (dust.level = level));
+	const seen = pause(dust.off || must ? 0 : 1500);
 	for (;;) {
 		const ok = await enter($("slot"), () => {
 			say.textContent = "Please press the box.";
@@ -217,7 +268,7 @@ async function door(must = false) {
 		say.textContent = "Checking your browser.";
 		part = 0.6;
 	}
-	await speed;
+	await seen;
 	part = 1.02;
 	say.textContent = hasPass() ? "You’re in." : "Have a look around.";
 	await pause(dust.off ? 200 : 750);
@@ -376,7 +427,7 @@ function result() {
 	$("note").textContent = $("siteSay").textContent = "";
 	Object.assign($("print").dataset, { kind, seed: host(url), rgb });
 	document.title = `${host(url)}: ${nice(verdict)}`;
-	dust.impact();
+	dust.impact(verdict);
 	v.focus({ preventScroll: true });
 }
 
@@ -391,6 +442,7 @@ const FAIL = {
 	offline: ["We couldn’t reach our checker", "Check your connection and try again."],
 };
 function fail(why, typed = "") {
+	dust.sound.fail();
 	const [title, text] = FAIL[why] ?? ["Something broke on our side", "Try again in a minute."];
 	show("error", false);
 	const h = $("errhead");
@@ -605,7 +657,6 @@ ends.forEach((li, i) => {
 
 // ---- start
 if (!hasPass()) await door();
-else dust.off || dust.test(1200);
 await route(false);
 if (screen === "home" && matchMedia("(hover: hover)").matches)
 	$("u1").focus({ preventScroll: true });
