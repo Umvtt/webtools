@@ -83,15 +83,9 @@ input:-webkit-autofill {
 	-webkit-text-fill-color: #f1f6fa;
 	transition: background-color 9999s;
 }
-@property --a {
-	syntax: "<angle>";
-	inherits: false;
-	initial-value: 0deg;
-}
-
 @keyframes spin {
 	to {
-		--a: 360deg;
+		rotate: 1turn;
 	}
 }
 a {
@@ -105,10 +99,6 @@ a:focus-visible {
 	background-size: 100% 2px;
 }
 .lit {
-	--x: 50%;
-	--y: 50%;
-	--g: 0;
-	--m: 0;
 	position: relative;
 	isolation: isolate;
 	border: 0;
@@ -123,28 +113,50 @@ a:focus-visible {
 		scale 0.22s cubic-bezier(0.2, 0.9, 0.3, 1.5),
 		background-color 0.22s;
 }
-.lit::before,
-.lit::after {
-	content: "";
+/* The light on buttons. Each patch of light is painted once; only its place and strength change after that. */
+.er,
+.eg,
+.hi,
+.sand,
+.sp {
 	position: absolute;
 	inset: 0;
 	border-radius: inherit;
 	pointer-events: none;
-	opacity: var(--g);
+	overflow: hidden;
 }
 .er,
-.eg {
+.eg,
+.hi,
+.sand {
+	display: none;
+	will-change: opacity;
+}
+.er > b,
+.eg u,
+.hi > b,
+.sand > b {
+	--r: 120px;
 	position: absolute;
-	inset: 0;
-	border-radius: inherit;
-	pointer-events: none;
-	opacity: var(--m);
+	left: calc(var(--r) * -1);
+	top: calc(var(--r) * -1);
+	width: calc(var(--r) * 2);
+	height: calc(var(--r) * 2);
+	will-change: transform;
 }
 .er {
 	z-index: 1;
 	padding: 2px;
+	-webkit-mask:
+		linear-gradient(#000 0 0) content-box,
+		linear-gradient(#000 0 0);
+	-webkit-mask-composite: xor;
+	mask-composite: exclude;
+}
+.er > b,
+.eg u {
 	background: conic-gradient(
-		from 200deg at var(--x) var(--y),
+		from 200deg,
 		#ff7da8,
 		#ff8d50,
 		#ffd166,
@@ -153,80 +165,100 @@ a:focus-visible {
 		#f1f6fa,
 		#ff7da8
 	);
-	-webkit-mask:
-		radial-gradient(circle 120px at var(--x) var(--y), #000 12%, transparent),
-		linear-gradient(#000 0 0) content-box,
-		linear-gradient(#000 0 0);
-	-webkit-mask-composite: source-in, xor;
-	mask:
-		radial-gradient(circle 120px at var(--x) var(--y), #000 12%, transparent),
-		linear-gradient(#000 0 0) content-box,
-		linear-gradient(#000 0 0);
-	mask-composite: intersect, exclude;
+	-webkit-mask: radial-gradient(circle closest-side, #000 12%, transparent);
+	mask: radial-gradient(circle closest-side, #000 12%, transparent);
 }
 .eg {
 	z-index: -1;
 	inset: -2px;
+	overflow: visible;
 	filter: blur(6px);
 }
 .eg b {
 	position: absolute;
 	inset: 0;
 	border-radius: inherit;
+	overflow: hidden;
 	padding: 5px;
-	background: conic-gradient(
-		from 200deg at var(--x) var(--y),
-		#ff7da8,
-		#ff8d50,
-		#ffd166,
-		#74e3b2,
-		#6cbbff,
-		#f1f6fa,
-		#ff7da8
-	);
 	-webkit-mask:
-		radial-gradient(circle 95px at var(--x) var(--y), #000 12%, transparent),
 		linear-gradient(#000 0 0) content-box,
 		linear-gradient(#000 0 0);
-	-webkit-mask-composite: source-in, xor;
-	mask:
-		radial-gradient(circle 95px at var(--x) var(--y), #000 12%, transparent),
-		linear-gradient(#000 0 0) content-box,
-		linear-gradient(#000 0 0);
-	mask-composite: intersect, exclude;
+	-webkit-mask-composite: xor;
+	mask-composite: exclude;
+}
+.eg u {
+	--r: 95px;
 }
 .go > .er {
 	padding: 3px;
 }
-.box > .er {
-	-webkit-mask:
-		radial-gradient(circle 190px at var(--x) var(--y), #000 12%, transparent),
-		linear-gradient(#000 0 0) content-box,
-		linear-gradient(#000 0 0);
-	-webkit-mask-composite: source-in, xor;
-	mask:
-		radial-gradient(circle 190px at var(--x) var(--y), #000 12%, transparent),
-		linear-gradient(#000 0 0) content-box,
-		linear-gradient(#000 0 0);
-	mask-composite: intersect, exclude;
+.box > .er > b {
+	--r: 190px;
 }
-.box > .eg b {
-	-webkit-mask:
-		radial-gradient(circle 150px at var(--x) var(--y), #000 12%, transparent),
-		linear-gradient(#000 0 0) content-box,
-		linear-gradient(#000 0 0);
-	-webkit-mask-composite: source-in, xor;
-	mask:
-		radial-gradient(circle 150px at var(--x) var(--y), #000 12%, transparent),
-		linear-gradient(#000 0 0) content-box,
-		linear-gradient(#000 0 0);
-	mask-composite: intersect, exclude;
+.box > .eg u {
+	--r: 150px;
 }
-.lit::after {
+.pan > .er > b {
+	--r: 230px;
+}
+.hi,
+.sand {
 	z-index: -1;
-	background: url(grain-1.svg) calc(var(--x) * -0.1) calc(var(--y) * -0.1);
-	-webkit-mask: radial-gradient(circle 74px at var(--x) var(--y), rgba(0, 0, 0, 0.75), transparent);
-	mask: radial-gradient(circle 74px at var(--x) var(--y), rgba(0, 0, 0, 0.75), transparent);
+}
+.hi > b {
+	--r: 150px;
+	background: radial-gradient(
+		circle closest-side,
+		#fff1d6,
+		rgba(255, 226, 170, 0.55) 45%,
+		rgba(255, 197, 107, 0)
+	);
+}
+.sand > b {
+	--r: 74px;
+	overflow: hidden;
+	-webkit-mask: radial-gradient(circle closest-side, rgba(0, 0, 0, 0.75), transparent);
+	mask: radial-gradient(circle closest-side, rgba(0, 0, 0, 0.75), transparent);
+}
+.sand u {
+	position: absolute;
+	left: var(--r);
+	top: var(--r);
+	width: calc(var(--r) * 2 + 340px);
+	height: calc(var(--r) * 2 + 340px);
+	margin: -170px;
+	background: url(grain-1.svg);
+	will-change: transform;
+}
+.go > .sand > b {
+	--r: 130px;
+	-webkit-mask: radial-gradient(circle closest-side, rgba(0, 0, 0, 0.8), transparent);
+	mask: radial-gradient(circle closest-side, rgba(0, 0, 0, 0.8), transparent);
+}
+.go > .sand u {
+	background-image: url(grain-2.svg);
+}
+/* A light that runs round the edge: one big wheel turning behind a thin frame. */
+.sp {
+	padding: 2px;
+	-webkit-mask:
+		linear-gradient(#000 0 0) content-box,
+		linear-gradient(#000 0 0);
+	-webkit-mask-composite: xor;
+	mask-composite: exclude;
+}
+.sp > b {
+	position: absolute;
+	left: 50%;
+	top: 50%;
+	width: 142%;
+	aspect-ratio: 1;
+	translate: -50% -50%;
+	background: conic-gradient(#33536b 0 78%, #ffc56b 94%, #33536b 97%);
+	animation: spin 9s linear infinite;
+}
+.pan > .sp > b {
+	background: conic-gradient(#2c4a61 0 74%, #83c8ff 84%, #ffc56b 94%, #2c4a61 97%);
 }
 .lit:hover {
 	background-color: #163650;
@@ -242,20 +274,6 @@ a:focus-visible {
 }
 .go:hover {
 	background-color: #ffb857;
-}
-.go::before {
-	z-index: -1;
-	background: radial-gradient(
-		circle 150px at var(--x) var(--y),
-		#fff1d6,
-		rgba(255, 226, 170, 0.55) 45%,
-		rgba(255, 197, 107, 0)
-	);
-}
-.go::after {
-	background-image: url(grain-2.svg);
-	-webkit-mask: radial-gradient(circle 130px at var(--x) var(--y), rgba(0, 0, 0, 0.8), transparent);
-	mask: radial-gradient(circle 130px at var(--x) var(--y), rgba(0, 0, 0, 0.8), transparent);
 }
 [data-b] {
 	display: inline-block;
@@ -275,21 +293,7 @@ p {
 .box:active {
 	scale: none;
 }
-.box::after {
-	display: none;
-}
-.box::before {
-	opacity: 1;
-	padding: 2px;
-	-webkit-mask:
-		linear-gradient(#000 0 0) content-box,
-		linear-gradient(#000 0 0);
-	-webkit-mask-composite: xor;
-	mask-composite: exclude;
-	background: conic-gradient(from var(--a), #33536b 0 78%, #ffc56b 94%, #33536b 97%);
-	animation: spin 9s linear infinite;
-}
-.box:focus-within::before {
+.box:focus-within > .sp > b {
 	background: #ffc56b;
 	animation: none;
 }
@@ -330,10 +334,6 @@ input[type="radio"]:checked {
 :focus-visible {
 	outline: 3px solid #ffc56b;
 	outline-offset: 4px;
-}
-.lit:focus-visible {
-	--g: 1 !important;
-	--m: 1 !important;
 }
 .acc {
 	border-collapse: separate;
@@ -610,25 +610,6 @@ body {
 }
 .pan:active {
 	scale: none;
-}
-.pan::before {
-	opacity: 1;
-	padding: 2px;
-	-webkit-mask:
-		linear-gradient(#000 0 0) content-box,
-		linear-gradient(#000 0 0);
-	-webkit-mask-composite: xor;
-	mask-composite: exclude;
-	background: conic-gradient(from var(--a), #2c4a61 0 74%, #83c8ff 84%, #ffc56b 94%, #2c4a61 97%);
-	animation: spin 9s linear infinite;
-}
-.pan > .er {
-	-webkit-mask-image:
-		radial-gradient(circle 230px at var(--x) var(--y), #000 12%, transparent),
-		linear-gradient(#000 0 0), linear-gradient(#000 0 0);
-	mask-image:
-		radial-gradient(circle 230px at var(--x) var(--y), #000 12%, transparent),
-		linear-gradient(#000 0 0), linear-gradient(#000 0 0);
 }
 .pan h2 {
 	margin: 0;
@@ -1001,6 +982,20 @@ body {
 	opacity: 0;
 	will-change: transform;
 }
+#tip canvas {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	animation: spin 11.42s linear infinite;
+}
+#tip canvas:nth-child(2) {
+	animation-duration: 15.71s;
+	animation-direction: reverse;
+}
+#tip canvas:nth-child(3) {
+	animation-duration: 20.94s;
+}
 body {
 	font-family: Archivo, "Arial Nova", Arial, sans-serif;
 	color: #f1f6fa;
@@ -1210,6 +1205,46 @@ body {
 }
 .door {
 	padding-top: max(14px, 2.6cqh);
+}
+/* Ridges that light up from the middle outwards. The number is real progress. */
+.load {
+	--p: 0;
+	position: relative;
+	width: min(620px, 82cqw);
+	height: clamp(26px, 4.6cqh, 40px);
+	margin: clamp(4px, 1cqh, 12px) 0 1.9em;
+	font-size: clamp(18px, 1.7cqw, 24px);
+}
+.load i,
+.load b {
+	position: absolute;
+	inset: 0;
+	-webkit-mask:
+		repeating-linear-gradient(90deg, #000 0 3px, transparent 3px 10px) center / 610px 100%,
+		radial-gradient(closest-side, #000 55%, transparent);
+	-webkit-mask-composite: source-in;
+	mask:
+		repeating-linear-gradient(90deg, #000 0 3px, transparent 3px 10px) center / 610px 100%,
+		radial-gradient(closest-side, #000 55%, transparent);
+	mask-composite: intersect;
+	background: #24435a;
+}
+.load b {
+	background: linear-gradient(90deg, #ff7da8, #ff8d50, #ffd166, #f1f6fa, #74e3b2, #6cbbff, #83c8ff);
+	clip-path: inset(0 calc(50% - var(--p) * 50%));
+}
+.load span {
+	position: absolute;
+	left: 0;
+	right: 0;
+	top: calc(100% + 0.35em);
+	line-height: 1.2;
+	font-weight: 700;
+	font-variant-numeric: tabular-nums;
+	color: #ffc56b;
+}
+#doorsay:empty {
+	display: none;
 }
 #slot:empty {
 	display: none;

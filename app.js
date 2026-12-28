@@ -1,5 +1,5 @@
-import { enter, hasPass, read, scan, send, sharedLink } from "./api.js?v=5";
-import { Dust, shape } from "./dust.js?v=5";
+import { enter, hasPass, read, scan, send, sharedLink } from "./api.js?v=6";
+import { Dust, shape } from "./dust.js?v=6";
 
 const $ = (id) => document.getElementById(id);
 const all = (q, from = document) => [...from.querySelectorAll(q)];
@@ -51,6 +51,25 @@ for (const b of all("[data-lab]")) {
 	b.append(s);
 }
 
+// ---- the layers of light in every button and panel
+for (const b of all("[data-lit]")) {
+	const layer = (name, inside) => {
+		const e = el("i");
+		e.className = name;
+		e.setAttribute("aria-hidden", "true");
+		e.append(inside);
+		return e;
+	};
+	const grit = el("b");
+	grit.append(el("u"));
+	const frame = b.matches(".box,.pan");
+	b.querySelector(":scope > .er").append(el("b"));
+	b.querySelector(":scope > .eg > b").append(el("u"));
+	if (!b.matches(".box")) b.append(layer("sand", grit));
+	if (b.matches(".go")) b.prepend(layer("hi", el("b")));
+	if (frame) b.prepend(layer("sp", el("b")));
+}
+
 // ---- movement: on, unless the visitor turns it off. A device that asks for less gets one question.
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
 // Only a device that asks for less movement can start without it. The pause button counts for this visit.
@@ -99,39 +118,33 @@ $("sound").onclick = () => {
 // ---- the ring around the pointer. It sits on top of everything and never changes.
 {
 	const tip = $("tip");
-	const g = tip.getContext("2d");
 	const mouse = matchMedia("(hover: hover)");
-	let [x, y, on, raf] = [0, 0, false, 0];
-	const draw = (now) => {
-		raf = 0;
-		const d = Math.min(2, devicePixelRatio || 1);
-		if (tip.width !== 128 * d) tip.width = tip.height = 128 * d;
+	const d = Math.min(2, devicePixelRatio || 1);
+	// Three rings, each painted once. They turn by themselves.
+	[
+		[20, 26],
+		[26, 34],
+		[33, 42],
+	].forEach(([r, n], k) => {
+		const c = el("canvas");
+		c.width = c.height = 128 * d;
+		const g = c.getContext("2d");
 		g.setTransform(d, 0, 0, d, 64 * d, 64 * d);
-		g.clearRect(-64, -64, 128, 128);
-		const t = now / 1000;
-		[
-			[20, 26, 0.55],
-			[26, 34, -0.4],
-			[33, 42, 0.3],
-		].forEach(([r, n, turn], k) => {
-			g.fillStyle = "#FFCF85";
-			g.globalAlpha = 0.85 - k * 0.24;
-			for (let i = 0; i < n; i++) {
-				const a = (i / n) * Math.PI * 2 + t * turn;
-				g.beginPath();
-				g.arc(Math.cos(a) * r, Math.sin(a) * r, 0.95 - k * 0.24, 0, 7);
-				g.fill();
-			}
-		});
-		if (on && !dust.off) raf = requestAnimationFrame(draw);
-	};
+		g.fillStyle = "#FFCF85";
+		g.globalAlpha = 0.85 - k * 0.24;
+		for (let i = 0; i < n; i++) {
+			const a = (i / n) * Math.PI * 2;
+			g.beginPath();
+			g.arc(Math.cos(a) * r, Math.sin(a) * r, 0.95 - k * 0.24, 0, 7);
+			g.fill();
+		}
+		tip.append(c);
+	});
 	const show = (e) => {
-		on = Boolean(e) && mouse.matches && e.pointerType !== "touch" && !dust.off;
+		const on = Boolean(e) && mouse.matches && e.pointerType !== "touch" && !dust.off;
 		tip.style.opacity = on ? 1 : 0;
 		if (!on) return;
-		[x, y] = [e.clientX, e.clientY];
-		tip.style.transform = `translate(${x}px,${y}px)`;
-		if (!raf) raf = requestAnimationFrame(draw);
+		tip.style.transform = `translate(${e.clientX}px,${e.clientY}px)`;
 	};
 	addEventListener("pointermove", show, { passive: true });
 	document.documentElement.addEventListener("pointerleave", () => show(null));
@@ -139,6 +152,8 @@ $("sound").onclick = () => {
 
 // ---- screens
 const TABS = ["home", "wrong", "privacy", "terms", "contact"];
+// Short enough for a narrow browser tab. A scan never changes it, only opening another tab does.
+const TITLES = { wrong: "Mistakes", privacy: "Privacy", terms: "Terms", contact: "Contact" };
 let screen = "door";
 let run = 0; // every new visit to a screen makes older work stop
 function show(name, focus = true) {
@@ -157,6 +172,7 @@ function show(name, focus = true) {
 	}
 	dust.sound.pour(to === "scan");
 	$("bar").hidden = name === "door";
+	document.title = TITLES[name] ? `Dustprint ${TITLES[name]}` : "Dustprint";
 	mark();
 	dust.sync();
 	const h = $(name).querySelector("h1");
@@ -225,17 +241,29 @@ document.addEventListener("click", (e) => {
 	go(to === "home" ? HOME : `${HOME}#${to}`);
 });
 
-// ---- the door: a bot check and a speed test, once per visit
+// ---- the door: the engine warms up while a bot check runs, once per visit
+let warmed = false;
 async function door(must = false) {
 	if (screen !== "door") show("door", false);
 	const print = $("doorprint");
 	const say = $("doorsay");
-	let part = 0;
-	let shown = 0;
+	const head = $("doorhead");
+	const bar = $("load");
+	let [engine, human, shown] = [warmed ? 1 : 0, 0, 0];
 	const mine = run;
+	const ask = () => {
+		head.textContent = "Are you human?";
+	};
+	head.textContent = "Engine loading";
+	say.textContent = "";
+	if (engine) ask();
 	const fill = setInterval(() => {
-		shown += (part - shown) * 0.09;
+		shown += (0.04 + engine * 0.66 + human * 0.32 - shown) * 0.2;
+		const p = Math.min(1, shown);
 		print.dataset.show = shown.toFixed(3);
+		bar.style.setProperty("--p", p.toFixed(3));
+		bar.lastElementChild.textContent = Math.round(p * 100);
+		bar.setAttribute("aria-valuenow", Math.round(p * 100));
 		dust.wake();
 	}, 40);
 	const pick = (box, ...ids) =>
@@ -252,24 +280,35 @@ async function door(must = false) {
 		const wish = await pick("doorcalm", "full", "less");
 		keep.set("calm", wish);
 		move(wish === "full");
+		say.textContent = "";
 	}
-	say.textContent = "Checking your browser.";
-	part = 0.55;
+	if (dust.off) engine = 1;
 	const seen = pause(dust.off || must ? 0 : 1500);
+	const ready = engine
+		? null
+		: dust
+				.warm((part) => {
+					engine = part;
+				})
+				.then(() => {
+					warmed = true;
+					// Only the check is left. If that takes a while, say what we are waiting for.
+					setTimeout(() => human < 1 && mine === run && ask(), 4000);
+				});
 	for (;;) {
 		const ok = await enter($("slot"), () => {
+			ask();
 			say.textContent = "Please press the box.";
 		});
 		if (ok) break;
-		part = 0.3;
+		ask();
 		say.textContent =
 			"We couldn’t check your browser. An ad blocker or a lost connection can cause that.";
 		if ((await pick("doorfail", "again", "look")) === "look") break;
-		say.textContent = "Checking your browser.";
-		part = 0.6;
+		say.textContent = "";
 	}
-	await seen;
-	part = 1.02;
+	human = 1;
+	await Promise.all([seen, ready]);
 	say.textContent = hasPass() ? "You’re in." : "Have a look around.";
 	await pause(dust.off ? 200 : 750);
 	clearInterval(fill);
@@ -293,6 +332,8 @@ function progress(name) {
 	$("scansite").textContent = name;
 	const print = $("scanprint");
 	print.dataset.seed = name;
+	// Any of these can be the answer, so have them all ready.
+	dust.ahead(Object.values(COLOUR).map(([kind]) => [kind, name]));
 	const from = performance.now();
 	let base = 0;
 	let end = 0;
@@ -429,7 +470,6 @@ function result() {
 		"We can’t tell.";
 	$("note").textContent = $("siteSay").textContent = "";
 	Object.assign($("print").dataset, { kind, seed: host(url), rgb });
-	document.title = `${host(url)}: ${nice(verdict)}`;
 	dust.impact(verdict);
 	v.focus({ preventScroll: true });
 }
@@ -661,5 +701,7 @@ ends.forEach((li, i) => {
 // ---- start
 if (!hasPass()) await door();
 await route(false);
+// Someone who comes back skips the door, so the engine warms up behind the page.
+if (!warmed && !dust.off) dust.warm(() => {});
 if (screen === "home" && matchMedia("(hover: hover)").matches)
 	$("u1").focus({ preventScroll: true });

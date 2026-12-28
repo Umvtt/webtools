@@ -1,5 +1,5 @@
 // Everything that moves: the dust, the letters and the light on the buttons. Drawing only.
-import { Sound } from "./sound.js?v=5";
+import { Sound } from "./sound.js?v=6";
 
 const hash = (x, y) => {
 	const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
@@ -76,10 +76,18 @@ const snap = (t) => {
 };
 const SIN = Float32Array.from({ length: 1024 }, (_, i) => Math.sin((i / 1024) * Math.PI * 2));
 const SHAPES = new Map();
+const HALF = new Map();
+const store = (key, o) => {
+	if (SHAPES.size > 80) SHAPES.delete(SHAPES.keys().next().value);
+	SHAPES.set(key, o);
+	return o;
+};
 // Returns x, y and depth for n grains. Prints are 2 units tall; words are 2 units wide.
-function shape(kind, seed, n) {
+// A big shape takes longer than one frame. Out of time, it returns null and goes on where it was at the next call.
+function shape(kind, seed, n, until = Infinity) {
 	const key = kind + "|" + seed + "|" + n;
 	if (SHAPES.has(key)) return SHAPES.get(key);
+	if (HALF.has(key)) return grains(key, HALF.get(key), until);
 	const o = new Float32Array(n * 3),
 		t = traits(seed);
 	if (kind === "text" || kind === "neat") {
@@ -119,8 +127,7 @@ function shape(kind, seed, n) {
 				o[i * 3 + 1] += gauss() * e;
 			}
 		}
-		if (SHAPES.size > 40) SHAPES.clear();
-		return o;
+		return store(key, o);
 	}
 	if (kind === "count") {
 		const [hit, all] = String(seed).split("/").map(Number),
@@ -135,10 +142,17 @@ function shape(kind, seed, n) {
 			o[i * 3 + 1] = Math.sin(a) * q + Math.sin(b) * r;
 			o[i * 3 + 2] = 0;
 		}
-		SHAPES.set(key, o);
-		return o;
+		return store(key, o);
 	}
-	for (let i = 0; i < n; i++) {
+	const job = { kind, t, o, n, i: 0 };
+	HALF.set(key, job);
+	return grains(key, job, until);
+}
+function grains(key, job, until) {
+	const { kind, t, o, n } = job;
+	for (; job.i < n; job.i++) {
+		const i = job.i;
+		if (i % 128 === 0 && performance.now() > until) return null;
 		let u = 0,
 			v = 0;
 		if (kind === "smudge") {
@@ -168,9 +182,17 @@ function shape(kind, seed, n) {
 		o[i * 3 + 1] = v;
 		o[i * 3 + 2] = Math.sqrt(Math.max(0, 1 - (u * u) / 0.53 - v * v)) * 0.34 + gauss() * 0.05;
 	}
-	SHAPES.set(key, o);
-	return o;
+	HALF.delete(key);
+	return store(key, o);
 }
+// What the big print on the home screen turns into, one after the other.
+const CYCLE = [
+	["print", "dustprint", "255,186,104"],
+	["text", "AI?", "255,128,64"],
+	["machine", "orchard", "255,128,64"],
+	["text", "Or not?", "120,196,255"],
+	["print", "mosswork", "120,196,255"],
+];
 // The print a click leaves: real ridges, pressed harder in some places than others, with pores and a worn edge.
 const PRESSED = [];
 function pressed(k) {
@@ -240,8 +262,13 @@ function rim(r, rad, s) {
 	d -= h;
 	return arc(r.x + rad, r.y + rad, Math.PI + d / rad);
 }
-const VS =
-	"attribute vec2 p;attribute vec2 s;attribute vec4 c;uniform vec2 r;uniform vec3 m;uniform float d;varying vec4 k;varying float z;void main(){gl_Position=vec4(p.x/r.x*2.-1.,1.-p.y/r.y*2.,0.,1.);z=s.x*d;gl_PointSize=z*2.+2.;float l=1.-smoothstep(0.,210.,distance(p,m.xy));l*=m.z*s.y;k=vec4(mix(c.rgb,vec3(1.,.97,.9),l*.75),min(1.,c.a*(1.+l*.9)));}";
+// Grains move 60 times a second. A faster screen shows them on their way: q is how far back the last step still is.
+const LIT =
+	"uniform vec2 r;uniform vec3 m;uniform float d;varying vec4 k;varying float z;void grain(vec2 o,float s,vec4 c,float on){gl_Position=vec4(o.x/r.x*2.-1.,1.-o.y/r.y*2.,0.,1.);z=s*d;gl_PointSize=z*2.+2.;float l=(1.-smoothstep(0.,210.,distance(o,m.xy)))*m.z*on;k=vec4(mix(c.rgb,vec3(1.,.97,.9),l*.75),min(1.,c.a*(1.+l*.9)));}";
+// A grain without light has its size below zero.
+const VS = `attribute vec2 p;attribute vec2 v;attribute float s;attribute vec4 c;uniform float q;${LIT}void main(){grain(p-v*q,abs(s),c,step(0.,s));}`;
+// The bed never moves by itself, so it is sent once. Rings from clicks run through it here.
+const BED = `attribute vec3 p;uniform vec2 o;uniform vec4 w[4];${LIT}void main(){float h=0.;for(int i=0;i<4;i++){float e=abs(distance(p.xy,w[i].xy)-w[i].z*.75);if(e<60.)h=max(h,(1.-e/60.)*(1.-w[i].z/1500.)*w[i].w);}grain(p.xy+o,1.05+h*.9,vec4(.5+h*.5,.68+h*.14,.84-h*.3,p.z+h*.75),1.);}`;
 const FS =
 	"precision mediump float;varying vec4 k;varying float z;void main(){float d=length(gl_PointCoord-.5)*(z*2.+2.);float a=(1.-smoothstep(z*.5-.4,z*.5+.6,d))+exp(-d*d/(z*z+.6))*.3;a=min(1.,a)*k.a;gl_FragColor=vec4(k.rgb*a,a);}";
 // The band along the bottom of the home screen: hand-drawn ridges on the left turn into a machine's grid on the right.
@@ -254,7 +281,14 @@ class Ribbon {
 		if (this.sig === sig) return;
 		this.sig = sig;
 		const n = (this.n = Math.round(Math.min(20000, Math.max(4200, (w * h) / 9))));
-		for (const k of ["u", "v", "k", "x", "y", "vx", "vy"]) this[k] = new Float32Array(n);
+		for (const k of ["u", "v", "k", "x", "y", "vx", "vy", "cr", "cg", "cb", "edge"])
+			this[k] = new Float32Array(n);
+		const C = [
+			[120, 196, 255],
+			[200, 214, 224],
+			[255, 196, 120],
+			[255, 128, 64],
+		];
 		const g = Math.max(9, h / 9);
 		for (let i = 0; i < n; i++) {
 			let x = 0,
@@ -287,91 +321,104 @@ class Ribbon {
 			this.u[i] = x;
 			this.v[i] = y;
 			this.k[i] = kind;
+			const at = x / w,
+				c = Math.min(2.999, Math.max(0, at * 4 - 0.5)),
+				from = C[c | 0],
+				to = C[(c | 0) + 1];
+			["cr", "cg", "cb"].forEach((q, j) => {
+				this[q][i] = (from[j] + (to[j] - from[j]) * (c % 1)) / 255;
+			});
+			this.edge[i] = Math.min(1, at * 26, (1 - at) * 26);
 			this.x[i] = x + (Math.random() - 0.5) * w * 0.4;
 			this.y[i] = y - Math.random() * h * 3;
 			this.vx[i] = this.vy[i] = 0;
 		}
 	}
 	draw(el, d, T, still, put) {
-		const r = el.getBoundingClientRect();
+		const r = d.rect(el);
 		if (r.width < 40 || r.height < 8) return;
 		this.lay(Math.round(r.width), Math.round(r.height));
 		const p = d.p,
-			C = [
-				[120, 196, 255],
-				[200, 214, 224],
-				[255, 196, 120],
-				[255, 128, 64],
-			],
 			sp = Math.min(46, Math.hypot(p.vx, p.vy)),
 			hot = el.dataset.hot === "" || el.dataset.hot === undefined ? -1 : Number(el.dataset.hot),
 			n = Math.round(this.n * d.q),
-			sweep = (((T * 0.13) % 1.5) - 0.25) * r.width,
+			w = r.width,
+			sweep = (((T * 0.13) % 1.5) - 0.25) * w,
 			w8 = d.w8,
 			side = w8 ? (el.closest(".leave") ? -1 : 1) * w8.way : 1,
-			big = Math.max(1, Math.min(1.4, r.height / 120)) / Math.sqrt(d.q);
+			big = Math.max(1, Math.min(1.4, r.height / 120)) / Math.sqrt(d.q),
+			// Reading these once instead of for each of 20,000 grains is most of the speed here.
+			{ u: U, v: V, k: M, x, y, vx, vy, cr, cg, cb, edge } = this,
+			{ left, top } = r,
+			tall = r.height * 0.055,
+			steps = d.steps,
+			px = p.x - left,
+			py = p.y - top,
+			pvx = p.vx,
+			pvy = p.vy,
+			stir = sp > 0.4,
+			from = w8 ? w8.x - left : 0;
 		this.h = this.h || [0, 0, 0, 0];
+		const h = this.h;
 		for (let j = 0; j < 4; j++)
-			this.h[j] += ((hot < 0 ? 0.55 : hot === j ? 1 : 0.16) - this.h[j]) * (still ? 1 : 0.12);
+			h[j] += ((hot < 0 ? 0.55 : hot === j ? 1 : 0.16) - h[j]) * (still ? 1 : 1 - 0.88 ** steps);
 		for (let i = 0; i < n; i++) {
-			const u = this.u[i],
-				f = u / r.width,
-				m = this.k[i],
-				wy = still
-					? 0
-					: m
-						? 0
-						: SIN[(((T * 0.9 + u * 0.013) * 162.97) | 0) & 1023] * r.height * 0.055,
-				gx = u,
-				gy = this.v[i] + wy;
+			const gx = U[i],
+				gy =
+					still || M[i] ? V[i] : V[i] + SIN[(((T * 0.9 + gx * 0.013) * 162.97) | 0) & 1023] * tall;
+			let xi = x[i],
+				yi = y[i],
+				vxi = vx[i],
+				vyi = vy[i];
 			if (still) {
-				this.x[i] = gx;
-				this.y[i] = gy;
+				xi = gx;
+				yi = gy;
 			} else
-				for (let s = 0; s < d.steps; s++) {
-					let ax = (gx - this.x[i]) * 0.016,
-						ay = (gy - this.y[i]) * 0.016;
-					const dx = r.left + this.x[i] - p.x,
-						dy = r.top + this.y[i] - p.y,
-						e = dx * dx + dy * dy;
-					if (sp > 0.4 && e < 12100) {
-						const w = Math.sqrt(e) + 0.01,
-							q = (1 - w / 110) * (1 - w / 110) * (0.6 + 0.8 * (((i * 37) % 100) / 100));
-						ax += (dx / w) * q * sp * 0.14 + p.vx * q * 0.1;
-						ay += (dy / w) * q * sp * 0.14 + p.vy * q * 0.1;
+				for (let s = 0; s < steps; s++) {
+					let ax = (gx - xi) * 0.016,
+						ay = (gy - yi) * 0.016;
+					if (stir) {
+						const dx = xi - px,
+							dy = yi - py,
+							e = dx * dx + dy * dy;
+						if (e < 12100) {
+							const w = Math.sqrt(e) + 0.01,
+								q = (1 - w / 110) * (1 - w / 110) * (0.6 + 0.8 * (((i * 37) % 100) / 100));
+							ax += (dx / w) * q * sp * 0.14 + pvx * q * 0.1;
+							ay += (dy / w) * q * sp * 0.14 + pvy * q * 0.1;
+						}
 					}
-					this.vx[i] = (this.vx[i] + ax) * 0.89;
-					this.vy[i] = (this.vy[i] + ay) * 0.89;
-					this.x[i] += this.vx[i];
-					this.y[i] += this.vy[i];
+					vxi = (vxi + ax) * 0.89;
+					vyi = (vyi + ay) * 0.89;
+					xi += vxi;
+					yi += vyi;
 				}
-			const c = Math.min(2.999, Math.max(0, f * 4 - 0.5)),
-				a = c | 0,
-				t = c - a,
-				P = C[a],
-				Q = C[a + 1],
-				edge = Math.min(1, f * 26, (1 - f) * 26),
-				lit = still ? 0 : Math.max(0, 1 - Math.abs(u - sweep) / 90),
-				seen = w8 ? Math.max(0, Math.min(1, ((w8.x - r.left - u) * side + 46) / 92)) : 1,
-				zone = Math.min(3, (f * 4) | 0),
-				on = this.h[zone];
+			x[i] = xi;
+			y[i] = yi;
+			vx[i] = vxi;
+			vy[i] = vyi;
+			const lit = still ? 0 : Math.max(0, 1 - Math.abs(gx - sweep) / 90),
+				seen = w8 ? Math.max(0, Math.min(1, ((from - gx) * side + 46) / 92)) : 1,
+				on = h[Math.min(3, ((gx / w) * 4) | 0)],
+				e = i % 5;
 			put(
-				r.left + this.x[i],
-				r.top + this.y[i],
-				(0.95 + (i % 5) * 0.15) * (1 + on * 0.15) * big,
-				1,
-				(P[0] + (Q[0] - P[0]) * t) / 255 + lit * 0.25,
-				(P[1] + (Q[1] - P[1]) * t) / 255 + lit * 0.25,
-				(P[2] + (Q[2] - P[2]) * t) / 255 + lit * 0.25,
-				Math.min(1, (0.28 + (i % 5) * 0.13) * (0.75 + on * 0.6) + lit * 0.35) * edge * seen,
+				left + xi,
+				top + yi,
+				vxi,
+				vyi,
+				(0.95 + e * 0.15) * (1 + on * 0.15) * big,
+				cr[i] + lit * 0.25,
+				cg[i] + lit * 0.25,
+				cb[i] + lit * 0.25,
+				Math.min(1, (0.28 + e * 0.13) * (0.75 + on * 0.6) + lit * 0.35) * edge[i] * seen,
 			);
 		}
 	}
 	push(x, y, pow, el) {
-		const r = el.getBoundingClientRect();
+		const { left, top } = el.getBoundingClientRect();
 		for (let i = 0; i < this.n; i++) {
-			const dx = r.left + this.x[i] - x,
-				dy = r.top + this.y[i] - y,
+			const dx = left + this.x[i] - x,
+				dy = top + this.y[i] - y,
 				d = Math.hypot(dx, dy) + 0.5,
 				f = pow * Math.exp((-d * d) / (90 + pow * 9) ** 2) * (0.35 + 0.65 * (((i * 53) % 97) / 97));
 			this.vx[i] += (dx / d) * f;
@@ -379,6 +426,9 @@ class Ribbon {
 		}
 	}
 }
+const STEP = 1000 / 60;
+// Six numbers for each grain: place, speed, size and colour.
+const SIZE = 6;
 class Dust {
 	constructor(root, canvas, glow, off) {
 		Object.assign(this, {
@@ -423,7 +473,8 @@ class Dust {
 		this.wind = Array.from({ length: innerWidth < 700 ? 130 : 380 }, () => ({
 			x: Math.random() * innerWidth,
 			y: Math.random() * innerHeight,
-			h: [],
+			h: new Float32Array(22),
+			n: 0,
 			l: Math.random() * 200,
 			c: Math.floor(Math.random() * 3),
 		}));
@@ -457,10 +508,11 @@ class Dust {
 			this.last = now;
 			this.acc = Math.min(50, (this.acc || 0) + (gap || 16.7));
 			this.steps = 0;
-			while (this.acc >= 16) {
-				this.acc -= 16.67;
+			while (this.acc >= STEP) {
+				this.acc -= STEP;
 				this.steps++;
 			}
+			this.beat = Math.min(3, (gap || STEP) / STEP);
 			if (!this.off && gap > 0 && gap < 1000) this.watch(gap);
 			try {
 				this.frame(now);
@@ -519,6 +571,7 @@ class Dust {
 		if (document.fonts && document.fonts.ready)
 			document.fonts.ready.then(() => {
 				if (!this.dead) {
+					for (const k of SHAPES.keys()) if (/^(text|neat)/.test(k)) SHAPES.delete(k);
 					this.sw.forEach((s) => {
 						s.sig = "";
 					});
@@ -533,7 +586,13 @@ class Dust {
 		canvas.addEventListener("webglcontextrestored", this.back);
 		this.gl =
 			!flat &&
-			canvas.getContext("webgl", { alpha: true, premultipliedAlpha: true, antialias: false });
+			canvas.getContext("webgl", {
+				alpha: true,
+				premultipliedAlpha: true,
+				antialias: false,
+				depth: false,
+				powerPreference: "high-performance",
+			});
 		if (this.gl) this.initGL();
 		else this.g = canvas.getContext("2d");
 	}
@@ -602,28 +661,28 @@ class Dust {
 				g.compileShader(o);
 				return o;
 			},
-			P = g.createProgram();
-		g.attachShader(P, mk(g.VERTEX_SHADER, VS));
-		g.attachShader(P, mk(g.FRAGMENT_SHADER, FS));
-		g.linkProgram(P);
-		g.useProgram(P);
-		g.bindBuffer(g.ARRAY_BUFFER, g.createBuffer());
-		[
-			["p", 2, 0],
-			["s", 2, 8],
-			["c", 4, 16],
-		].forEach(([n, k, o]) => {
-			const l = g.getAttribLocation(P, n);
-			g.enableVertexAttribArray(l);
-			g.vertexAttribPointer(l, k, g.FLOAT, false, 32, o);
-		});
-		this.u = {
-			r: g.getUniformLocation(P, "r"),
-			m: g.getUniformLocation(P, "m"),
-			d: g.getUniformLocation(P, "d"),
-		};
+			build = (vs, at, names) => {
+				const P = g.createProgram();
+				g.attachShader(P, mk(g.VERTEX_SHADER, vs));
+				g.attachShader(P, mk(g.FRAGMENT_SHADER, FS));
+				at.forEach((n, i) => g.bindAttribLocation(P, i, n));
+				g.linkProgram(P);
+				const u = {};
+				for (const n of names) u[n] = g.getUniformLocation(P, n);
+				return { P, u, b: g.createBuffer() };
+			};
+		this.dyn = build(VS, ["p", "v", "s", "c"], ["r", "m", "d", "q"]);
+		this.low = build(BED, ["p"], ["r", "m", "d", "o", "w"]);
+		this.bw = this.k = 0;
+		g.enableVertexAttribArray(0);
 		g.enable(g.BLEND);
 		g.blendFunc(g.ONE, g.ONE_MINUS_SRC_ALPHA);
+	}
+	// One look at each element per frame, before anything is written: asking again later would lay the page out again.
+	rect(e) {
+		let r = this.seen.get(e);
+		if (!r) this.seen.set(e, (r = e.getBoundingClientRect()));
+		return r;
 	}
 	move(e) {
 		const p = this.p;
@@ -829,7 +888,6 @@ class Dust {
 			rb: Q("[data-ribbon]")[0],
 			bx: Q(".box")[0],
 			mi: Q("canvas[data-mini]"),
-			st: Q("[data-stretch]"),
 			li: Q("[data-lit]"),
 			so: Q("[data-lit],[data-solid]"),
 		};
@@ -854,11 +912,9 @@ class Dust {
 			});
 		}
 	}
-	letters(T, still, sp) {
+	letters(T, still, sp, q) {
 		const H = innerHeight,
-			rects = new Map();
-		for (const e of this.L.keys()) rects.set(e, e.getBoundingClientRect());
-		const st = this.X.st.map((e) => e.getBoundingClientRect());
+			moved = this.steps > 0;
 		const p = this.p,
 			P = [
 				[255, 197, 107],
@@ -866,7 +922,7 @@ class Dust {
 				[131, 200, 255],
 			];
 		for (const [e, s] of this.L) {
-			const R = rects.get(e);
+			const R = this.rect(e);
 			if (R.bottom < -60 || R.top > H + 60) {
 				continue;
 			}
@@ -876,6 +932,7 @@ class Dust {
 				s.born = -9;
 				for (const o of s.l) {
 					o.px = -9999;
+					o.tone = o.al = undefined;
 				}
 				continue;
 			}
@@ -883,7 +940,7 @@ class Dust {
 			const w = this.w8,
 				old = w && w.from.contains(e);
 			if (w && !old && !s.born && (w.x - (w.way > 0 ? R.left : R.right)) * w.way < 0) {
-				for (const o of s.l) o.el.style.opacity = 0;
+				for (const o of s.l) o.el.style.opacity = o.al = 0;
 				continue;
 			}
 			if (!s.born) {
@@ -894,69 +951,69 @@ class Dust {
 					o.r = gauss() * 0.9;
 				}
 			}
-			const base = (e.dataset.base || "241,246,250").split(",").map(Number),
-				quiet = e.dataset.quiet === "1",
-				n = s.l.length,
-				band = ((T * 0.2 + s.ph) % 1.9) * n - 0.2 * n,
-				W = Math.max(2, n * 0.1);
-			s.l.forEach((o, i) => {
-				const X = R.left + o.ox,
-					Y = R.top + o.oy;
-				o.px = X + o.x;
-				o.py = Y + o.y;
-				const dx = X - p.x,
-					dy = Y - p.y,
-					d = Math.hypot(dx, dy) + 0.01,
-					rad = o.h * 1.25,
-					near = p.on && d < rad ? 1 - d / rad : 0;
-				const gy =
-						Math.sin(T * 1.7 + i * 0.5 + s.ph) * o.h * (quiet ? 0.006 : 0.015) - near * o.h * 0.17,
-					gx = ((near * dx) / d) * o.h * 0.09;
-				if (old && o.gone !== w && (w.x - X) * w.way > -50) {
-					o.gone = w;
-					o.vx += w.way * (9 + Math.random() * 9);
-					o.vy += gauss() * 9;
-					o.vr += w.way * Math.random() * 0.12;
-				}
-				if (near && sp > 1) {
-					o.vx += p.vx * near * 0.05;
-					o.vy += p.vy * near * 0.05;
-					o.vr += p.vx * near * 0.0011;
-				}
-				for (let k = 0; k < this.steps; k++) {
-					o.vx = (o.vx + (gx - o.x) * 0.055) * 0.84;
-					o.vy = (o.vy + (gy - o.y) * 0.055) * 0.84;
-					o.vr = (o.vr - o.r * 0.05) * 0.86;
-					o.x += o.vx;
-					o.y += o.vy;
-					o.r += o.vr;
-				}
-				const b = quiet ? 0 : Math.exp(-Math.pow((i - band) / W, 2)),
-					g = Math.min(1, b * 0.95 + near),
-					c = P[(i + Math.floor((T * 0.2 + s.ph) / 1.9)) % 3],
-					hot = e.dataset.base && !quiet ? [255, 255, 255] : c,
-					al = Math.max(0, Math.min(1, (T - s.born - i * 0.028) * 5)),
-					q = o.el.style;
-				q.transform =
+			if (moved) {
+				const base = (e.dataset.base || "241,246,250").split(",").map(Number),
+					quiet = e.dataset.quiet === "1",
+					n = s.l.length,
+					band = ((T * 0.2 + s.ph) % 1.9) * n - 0.2 * n,
+					W = Math.max(2, n * 0.1);
+				s.l.forEach((o, i) => {
+					const X = R.left + o.ox,
+						Y = R.top + o.oy;
+					o.px = X + o.x;
+					o.py = Y + o.y;
+					const dx = X - p.x,
+						dy = Y - p.y,
+						d = Math.hypot(dx, dy) + 0.01,
+						rad = o.h * 1.25,
+						near = p.on && d < rad ? 1 - d / rad : 0;
+					const gy =
+							Math.sin(T * 1.7 + i * 0.5 + s.ph) * o.h * (quiet ? 0.006 : 0.015) -
+							near * o.h * 0.17,
+						gx = ((near * dx) / d) * o.h * 0.09;
+					if (old && o.gone !== w && (w.x - X) * w.way > -50) {
+						o.gone = w;
+						o.vx += w.way * (9 + Math.random() * 9);
+						o.vy += gauss() * 9;
+						o.vr += w.way * Math.random() * 0.12;
+					}
+					if (near && sp > 1) {
+						o.vx += p.vx * near * 0.05;
+						o.vy += p.vy * near * 0.05;
+						o.vr += p.vx * near * 0.0011;
+					}
+					for (let k = 0; k < this.steps; k++) {
+						o.vx = (o.vx + (gx - o.x) * 0.055) * 0.84;
+						o.vy = (o.vy + (gy - o.y) * 0.055) * 0.84;
+						o.vr = (o.vr - o.r * 0.05) * 0.86;
+						o.x += o.vx;
+						o.y += o.vy;
+						o.r += o.vr;
+					}
+					o.big = 1 + near * 0.16;
+					const b = quiet ? 0 : Math.exp(-Math.pow((i - band) / W, 2)),
+						// A new colour means painting the letter again, so only when the eye could see the difference.
+						g = Math.round(Math.min(1, b * 0.95 + near) * 40) / 40,
+						c = P[(i + Math.floor((T * 0.2 + s.ph) / 1.9)) % 3],
+						hot = e.dataset.base && !quiet ? [255, 255, 255] : c,
+						al = Math.max(0, Math.min(1, (T - s.born - i * 0.028) * 5)),
+						tone = "rgb(" + base.map((v, j) => Math.round(v + (hot[j] - v) * g)).join(",") + ")";
+					if (tone !== o.tone) o.el.style.color = o.tone = tone;
+					if (al !== o.al) o.el.style.opacity = o.al = al;
+				});
+			}
+			for (const o of s.l)
+				o.el.style.transform =
 					"translate(" +
-					o.x.toFixed(1) +
+					(o.x - o.vx * q).toFixed(2) +
 					"px," +
-					o.y.toFixed(1) +
+					(o.y - o.vy * q).toFixed(2) +
 					"px) rotate(" +
-					o.r.toFixed(3) +
+					(o.r - o.vr * q).toFixed(4) +
 					"rad) scale(" +
-					(1 + near * 0.16).toFixed(3) +
+					(o.big || 1).toFixed(3) +
 					")";
-				q.opacity = al.toFixed(2);
-				q.color = "rgb(" + base.map((v, j) => Math.round(v + (hot[j] - v) * g)).join(",") + ")";
-			});
 		}
-		this.X.st.forEach((e, i) => {
-			const q = st[i];
-			if (q.bottom < 0 || q.top > H) return;
-			const w = still ? 100 : 101 + 20 * Math.sin(T * 0.75 + i * 2.1 + q.top * 0.006);
-			e.style.fontStretch = w.toFixed(1) + "%";
-		});
 	}
 	impact(verdict) {
 		const s = this.sw[0];
@@ -1014,20 +1071,28 @@ class Dust {
 	light(T) {
 		const p = this.p,
 			calm = this.off,
-			K = calm ? 1 : 1 - Math.pow(0.78, this.steps || 1),
-			G = calm ? 1 : 1 - Math.pow(0.86, this.steps || 1);
+			K = calm ? 1 : 1 - 0.78 ** this.beat,
+			G = calm ? 1 : 1 - 0.86 ** this.beat,
+			I = 1 - 0.95 ** this.beat,
+			keys = document.activeElement?.matches(".lit:focus-visible") && document.activeElement;
 		for (const el of this.X.li) {
-			const r = el.getBoundingClientRect();
+			const r = this.rect(el);
 			if (!r.width || r.bottom < -40 || r.top > innerHeight + 40) continue;
 			const d = Math.hypot(
 					Math.max(r.left - p.x, 0, p.x - r.right),
 					Math.max(r.top - p.y, 0, p.y - r.bottom),
 				),
-				near = p.on ? Math.max(0, 1 - d / 80) : 0,
-				idle = !calm && el.classList.contains("go") && near < 0.05,
+				close = p.on ? Math.max(0, 1 - d / 80) : 0,
+				key = el === keys && close < 0.05,
+				near = key ? 1 : close,
+				idle = !calm && !key && el.classList.contains("go") && near < 0.05,
 				want = idle ? 0.6 : near,
-				x = idle ? r.width * (0.5 + 0.6 * Math.sin(T * 0.8 + r.top * 0.004)) : p.x - r.left,
-				y = idle ? r.height * 0.5 : p.y - r.top;
+				x = key
+					? r.width / 2
+					: idle
+						? r.width * (0.5 + 0.6 * Math.sin(T * 0.8 + r.top * 0.004))
+						: p.x - r.left,
+				y = key || idle ? r.height * 0.5 : p.y - r.top;
 			if (el.lg === undefined) {
 				el.lg = 0;
 				el.lm = 0;
@@ -1039,8 +1104,8 @@ class Dust {
 				el.ly = y;
 			}
 			if (want) {
-				el.lx += (x - el.lx) * (idle ? 0.05 : K);
-				el.ly += (y - el.ly) * (idle ? 0.05 : K);
+				el.lx += (x - el.lx) * (idle ? I : K);
+				el.ly += (y - el.ly) * (idle ? I : K);
 			}
 			el.lg += (want - el.lg) * G;
 			if (el.lg < 0.004 && !want) el.lg = 0;
@@ -1050,11 +1115,7 @@ class Dust {
 				el.lx.toFixed(1) + "|" + el.ly.toFixed(1) + "|" + el.lg.toFixed(3) + "|" + el.lm.toFixed(3);
 			if (k === el.lk) continue;
 			el.lk = k;
-			const q = el.style;
-			q.setProperty("--x", el.lx.toFixed(1) + "px");
-			q.setProperty("--y", el.ly.toFixed(1) + "px");
-			q.setProperty("--g", el.lg.toFixed(3));
-			q.setProperty("--m", el.lm.toFixed(3));
+			this.shine(el);
 		}
 		for (const e of this.X.mi) {
 			const b = e.closest(".lit");
@@ -1065,6 +1126,32 @@ class Dust {
 			if (p.on)
 				this.glow.style.transform = "translate(" + (p.x - 300) + "px," + (p.y - 300) + "px)";
 		}
+	}
+	// The light on a button is painted once. After that the graphics card only slides it along and fades it.
+	shine(el) {
+		const l = (el.shine ??= {
+				soft: el.querySelectorAll(":scope > .hi, :scope > .sand"),
+				ring: el.querySelectorAll(":scope > .er, :scope > .eg"),
+				go: el.querySelectorAll(
+					":scope > .hi > b, :scope > .sand > b, :scope > .er > b, :scope > .eg > b > u",
+				),
+				dots: el.querySelector(":scope > .sand u"),
+			}),
+			{ lx: x, ly: y } = el,
+			at = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`,
+			tile = (v) => ((((-1.1 * v) % 170) - 170) % 170).toFixed(1);
+		for (const [list, a] of [
+			[l.soft, el.lg],
+			[l.ring, el.lm],
+		])
+			for (const e of list) {
+				const on = a > 0;
+				if (e.lit !== on) e.style.display = (e.lit = on) ? "block" : "none";
+				if (on) e.style.opacity = a.toFixed(3);
+			}
+		for (const e of l.go) e.style.transform = at;
+		// The grit stays on the button while the light passes over it.
+		if (l.dots) l.dots.style.transform = `translate(${tile(x)}px,${tile(y)}px)`;
 	}
 	sync() {
 		const tall = innerHeight > 2200;
@@ -1102,7 +1189,7 @@ class Dust {
 			el = null;
 			for (const e of this.stages) {
 				if (!e.isConnected) continue;
-				const r = e.getBoundingClientRect(),
+				const r = this.rect(e),
 					v = (Math.min(H, r.bottom) - Math.max(0, r.top)) / Math.min(H, r.height || 1);
 				if (v > best) {
 					best = v;
@@ -1129,17 +1216,10 @@ class Dust {
 			s.goal = [150, 176, 196];
 			return;
 		}
-		const r = el.getBoundingClientRect(),
+		const r = this.rect(el),
 			d = { ...el.dataset };
 		if (d.cycle === "1" && !this.tall && !this.off) {
-			const C = [
-					["print", "dustprint", "255,186,104"],
-					["text", "AI?", "255,128,64"],
-					["machine", "orchard", "255,128,64"],
-					["text", "Or not?", "120,196,255"],
-					["print", "mosswork", "120,196,255"],
-				],
-				q = C[Math.floor((performance.now() - this.t0) / 4600) % C.length];
+			const q = CYCLE[Math.floor((performance.now() - this.t0) / 4600) % CYCLE.length];
 			[d.kind, d.seed, d.rgb] = q;
 		}
 		const scan = d.scan === "1";
@@ -1159,6 +1239,15 @@ class Dust {
 		s.goal = d.rgb.split(",").map(Number);
 		s.ga = 1;
 		if (s.sig === sig && s.now === el) return;
+		// The old shape stays for the few frames it takes to work out a new one.
+		const fall = d.kind === "fall",
+			o = shape(
+				fall ? "neat" : d.kind,
+				d.seed,
+				s.n,
+				s.fresh || this.off || this.tall ? Infinity : performance.now() + 3,
+			);
+		if (!o) return;
 		if (s.now !== el) {
 			s.jump = 1;
 			const far = !s.now && !s.fresh && !this.tall && s.sig;
@@ -1185,11 +1274,9 @@ class Dust {
 				s.vx[i] += Math.cos(a) * f;
 				s.vy[i] += Math.sin(a) * f;
 			}
-		const fall = d.kind === "fall",
-			bx = (fall || d.kind === "floor") && this.X.bx,
-			base = bx ? bx.getBoundingClientRect().top - 1 - s.gy : r.height / 2;
-		const o = shape(fall ? "neat" : d.kind, d.seed, s.n),
-			heap = fall && shape("floor", "heap", s.n),
+		const bx = (fall || d.kind === "floor") && this.X.bx,
+			base = bx ? this.rect(bx).top - 1 - s.gy : r.height / 2;
+		const heap = fall && shape("floor", "heap", s.n),
 			text = d.kind === "text" || fall,
 			R = text ? r.width / 2 : Math.min(r.height / 2, r.width / 1.46) * 0.97,
 			show = Number(d.show);
@@ -1241,47 +1328,84 @@ class Dust {
 		}
 	}
 	frame(now) {
+		this.seen = new Map();
 		this.edge();
 		const W = innerWidth,
 			H = innerHeight,
 			D = this.tall ? 1 : Math.min(this.top, devicePixelRatio || 1),
 			c = this.cv,
 			p = this.p,
-			still = this.off || this.tall;
+			still = this.off || this.tall,
+			q = still ? 0 : 1 - this.acc / STEP,
+			sp = Math.min(46, Math.hypot(p.vx, p.vy)),
+			T = (now - this.t0) / 1000;
 		if (c.width !== Math.round(W * D) || c.height !== Math.round(H * D)) {
 			c.width = Math.round(W * D);
 			c.height = Math.round(H * D);
 		}
-		const total =
-			this.sw.reduce((a, s) => a + s.n, 0) + 60000 + this.puffs.length + this.prints.length * 1500;
-		if (!this.buf || this.buf.length < total * 8) this.buf = new Float32Array(total * 8);
-		const B = this.buf;
+		// Between two steps nothing is worked out again: the graphics card moves what it already has.
+		const fresh = still || this.steps > 0 || !this.k;
+		if (fresh) this.step(now, W, H, T, sp, still);
+		this.rip = this.rip.filter((r) => now - r.t < 1500);
+		this.letters(T, still, sp, q);
+		this.light(T);
+		if (this.gl) this.paint(W, H, D, q, now, fresh);
+		else if (fresh) this.paint2d(W, H, D, now);
+		for (let i = 0; i < this.steps; i++) {
+			p.vx *= 0.8;
+			p.vy *= 0.8;
+		}
+	}
+	// One step of the world: moves every grain and lists it for the graphics card.
+	step(now, W, H, T, sp, still) {
+		const p = this.p,
+			steps = this.steps,
+			total =
+				this.sw.reduce((a, s) => a + s.n, 0) +
+				60000 +
+				this.puffs.length +
+				this.prints.length * 1500;
+		if (!this.buf || this.buf.length < total * SIZE) {
+			this.buf = new Float32Array(total * SIZE);
+			this.ink = new Uint32Array(this.buf.buffer);
+		}
+		const B = this.buf,
+			INK = this.ink;
 		let k = 0;
-		const put = (x, y, s, l, r, g, b, a) => {
+		const put = (x, y, vx, vy, s, r, g, b, a) => {
 			B[k] = x;
 			B[k + 1] = y;
-			B[k + 2] = s;
-			B[k + 3] = l;
-			B[k + 4] = r;
-			B[k + 5] = g;
-			B[k + 6] = b;
-			B[k + 7] = a;
-			k += 8;
+			B[k + 2] = vx;
+			B[k + 3] = vy;
+			B[k + 4] = s;
+			INK[k + 5] =
+				((a < 1 ? a * 255 : 255) << 24) |
+				((b < 1 ? b * 255 : 255) << 16) |
+				((g < 1 ? g * 255 : 255) << 8) |
+				(r < 1 ? r * 255 : 255);
+			k += SIZE;
 		};
-		const sp = Math.min(46, Math.hypot(p.vx, p.vy)),
-			RAD = 130,
+		const RAD = 130,
 			R2 = RAD * RAD,
-			T = (now - this.t0) / 1000,
 			gx = p.on ? (p.x / W - 0.5) * 0.42 : Math.sin(T * 0.6) * 0.1,
-			gy = p.on ? (p.y / H - 0.5) * 0.34 : Math.cos(T * 0.5) * 0.08;
-		this.tx += (gx - this.tx) * 0.05;
-		this.ty += (gy - this.ty) * 0.05;
+			gy = p.on ? (p.y / H - 0.5) * 0.34 : Math.cos(T * 0.5) * 0.08,
+			ease = 1 - 0.95 ** (steps || 1),
+			wasX = this.tx,
+			wasY = this.ty;
+		this.tx += (gx - this.tx) * ease;
+		this.ty += (gy - this.ty) * ease;
 		const X = still ? 0 : this.tx,
 			Y = still ? 0 : this.ty,
-			held = p.hold ? Math.min(1, (now - p.hold) / 700) : 0;
+			DX = (this.dtx = still ? 0 : (this.tx - wasX) / (steps || 1)),
+			DY = (this.dty = still ? 0 : (this.ty - wasY) / (steps || 1)),
+			held = p.hold ? Math.min(1, (now - p.hold) / 700) : 0,
+			px = p.x,
+			py = p.y,
+			pvx = p.vx,
+			pvy = p.vy;
 		for (const s of this.sw) {
 			this.aim(s);
-			const { x, y, vx, vy, tx, ty, z, lag } = s,
+			const { x, y, vx, vy, tx, ty, z, lag, ox, oy } = s,
 				wx8 = this.w8 ? this.w8.x : -1e6,
 				way8 = this.w8 ? this.w8.way : 0,
 				n = Math.round(
@@ -1309,7 +1433,7 @@ class Dust {
 				if (still) s.a = 1;
 			}
 			if (s.scan && s.now) {
-				const go = still ? 1 : 1 - Math.pow(0.8, this.steps || 1);
+				const go = still ? 1 : 1 - Math.pow(0.8, steps || 1);
 				s.pr += (s.show - s.pr) * go;
 				const front = -s.R + 2 * s.R * s.pr;
 				for (let i = 0; i < s.n; i++) {
@@ -1340,44 +1464,45 @@ class Dust {
 						tx[e] = s.hx[e] + Math.sin(c * 9 + e) * 9 * f;
 						ty[e] = s.hy[e] + (s.fb - s.hy[e]) * f * f;
 					}
-			s.a += (s.ga - s.a) * (1 - Math.pow(0.965, this.steps || 1));
-			for (let j = 0; j < 3; j++) s.rgb[j] += (s.goal[j] - s.rgb[j]) * (still ? 1 : 0.07);
+			s.a += (s.ga - s.a) * (1 - Math.pow(0.965, steps || 1));
+			for (let j = 0; j < 3; j++)
+				s.rgb[j] += (s.goal[j] - s.rgb[j]) * (still ? 1 : 1 - 0.93 ** (steps || 1));
 			if (!still && (dx0 || dy0))
 				for (let i = 0; i < s.n; i++) {
 					x[i] += dx0 * lag[i];
 					y[i] += dy0 * lag[i];
 				}
-			if (!still && this.steps)
+			const cx = s.cx,
+				cy = s.cy,
+				wave = s.scan ? 0 : s.wave === "fall" ? 2 : s.wave === "text" ? 1 : s.now ? 3 : 4;
+			if (!still && steps)
 				for (let i = 0; i < n; i++) {
 					let wx = 0,
 						wy = 0;
-					if (s.scan) wx = wy = 0;
-					else if (s.wave === "text" || s.wave === "fall")
-						wy =
-							s.wave === "fall" && i % 10 > 5
-								? 0
-								: s.wave === "fall"
-									? SIN[(((T * 1.6 + tx[i] * 0.012) * 162.97) | 0) & 1023] * 3
-									: SIN[(((T * 2.4 + tx[i] * 0.018) * 162.97) | 0) & 1023] * 7;
-					else if (s.now) {
+					if (wave === 1) wy = SIN[(((T * 2.4 + tx[i] * 0.018) * 162.97) | 0) & 1023] * 7;
+					else if (wave === 2) {
+						if (i % 10 <= 5) wy = SIN[(((T * 1.6 + tx[i] * 0.012) * 162.97) | 0) & 1023] * 3;
+					} else if (wave === 3) {
 						const q = Math.sqrt(tx[i] * tx[i] + ty[i] * ty[i]) + 1,
 							w = (SIN[(((T * 2.6 - q * 0.042) * 162.97) | 0) & 1023] * 4.5) / q;
 						wx = tx[i] * w;
 						wy = ty[i] * w;
-					} else
+					} else if (wave === 4)
 						wx = SIN[(((T * 1.1 + ty[i] * 0.012 + lag[i] * 5) * 162.97) | 0) & 1023] * 14 * lag[i];
-					s.ox[i] = wx;
-					s.oy[i] = wy;
+					ox[i] = wx;
+					oy[i] = wy;
 				}
 			const K = s.scan || s.wave === "fall" ? 0.024 : 0.009;
 			if (!still)
-				for (let st = 0; st < this.steps; st++)
+				for (let st = 0; st < steps; st++)
 					for (let i = 0; i < n; i++) {
-						let ax = (s.cx + tx[i] + s.ox[i] - x[i]) * K,
-							ay = (s.cy + ty[i] + s.oy[i] - y[i]) * K;
-						const dx = x[i] - p.x,
-							dy = y[i] - p.y,
+						const xi = x[i],
+							yi = y[i],
+							dx = xi - px,
+							dy = yi - py,
 							d2 = dx * dx + dy * dy;
+						let ax = (cx + tx[i] + ox[i] - xi) * K,
+							ay = (cy + ty[i] + oy[i] - yi) * K;
 						if (held && d2 < 230400) {
 							const d = Math.sqrt(d2) + 8,
 								f = held * (1 - d / 500) * 1.5;
@@ -1387,17 +1512,19 @@ class Dust {
 							const d = Math.sqrt(d2) + 0.01,
 								f = 1 - d / RAD,
 								q = f * f * (0.6 + 0.8 * (((i * 37) % 100) / 100));
-							ax += (dx / d) * q * sp * 0.15 + p.vx * q * 0.1;
-							ay += (dy / d) * q * sp * 0.15 + p.vy * q * 0.1;
+							ax += (dx / d) * q * sp * 0.15 + pvx * q * 0.1;
+							ay += (dy / d) * q * sp * 0.15 + pvy * q * 0.1;
 						}
-						if (way8 && Math.abs(x[i] - wx8) < 80) {
+						if (way8 && Math.abs(xi - wx8) < 80) {
 							ax += way8 * 1.5;
 							ay += (((i * 31) % 17) / 17 - 0.5) * 1.5;
 						}
-						vx[i] = (vx[i] + ax) * 0.895;
-						vy[i] = (vy[i] + ay) * 0.895;
-						x[i] += vx[i];
-						y[i] += vy[i];
+						const ux = (vx[i] + ax) * 0.895,
+							uy = (vy[i] + ay) * 0.895;
+						vx[i] = ux;
+						vy[i] = uy;
+						x[i] = xi + ux;
+						y[i] = yi + uy;
 					}
 			const fe = s.fly ? (now - s.fly) / 1000 : 9,
 				fa =
@@ -1410,25 +1537,30 @@ class Dust {
 				g = s.rgb[1] / 255,
 				b = s.rgb[2] / 255,
 				w = Math.max(1, Math.min(1.5, (s.R || 0) / 340)) / Math.sqrt(this.tall ? 1 : this.q),
-				beam = still || !s.now || s.scan ? 1e9 : (((T * 0.34) % 1.7) - 0.35) * 760 - 380;
+				beam = still || !s.now || s.scan ? 1e9 : (((T * 0.34) % 1.7) - 0.35) * 760 - 380,
+				scan = s.scan,
+				line = s.front,
+				full = s.a * fa;
 			for (let i = 0; i < n; i++) {
 				const e = i % 5,
+					zi = z[i],
 					bm = Math.abs(ty[i] + tx[i] * 0.25 - beam),
 					v = Math.min(
 						1,
 						(Math.abs(vx[i]) + Math.abs(vy[i])) * 0.05 +
 							(bm < 34 ? (1 - bm / 34) * 1.1 : 0) +
-							(s.scan && Math.abs(ty[i] - s.front) < 9 ? 0.9 : 0),
+							(scan && Math.abs(ty[i] - line) < 9 ? 0.9 : 0),
 					);
 				put(
-					x[i] + z[i] * X,
-					y[i] + z[i] * Y,
+					x[i] + zi * X,
+					y[i] + zi * Y,
+					vx[i] + zi * DX,
+					vy[i] + zi * DY,
 					(0.95 + e * 0.16) * w,
-					1,
 					r + (1 - r) * v * 0.6,
 					g + (1 - g) * v * 0.6,
 					b + (1 - b) * v * 0.6,
-					(0.3 + e * 0.15) * s.a * fa,
+					(0.3 + e * 0.15) * full,
 				);
 			}
 		}
@@ -1439,9 +1571,11 @@ class Dust {
 					[0.42, 0.72, 1],
 				],
 				m = Math.round(this.wind.length * this.q);
+			this.fr = (this.fr || 0) + 1;
 			for (let j = 0; j < m; j++) {
-				const o = this.wind[j];
-				if ((j + (this.fr = j ? this.fr : (this.fr || 0) + 1)) % 4 === 0 || o.cx === undefined) {
+				const o = this.wind[j],
+					h = o.h;
+				if ((j + this.fr) % 4 === 0 || o.cx === undefined) {
 					const a =
 						(noise(o.x * 0.0021 + T * 0.02, o.y * 0.0021) * 2.4 +
 							noise(o.x * 0.006, o.y * 0.006 + T * 0.03) * 0.7) *
@@ -1449,11 +1583,11 @@ class Dust {
 					o.cx = Math.cos(a) * 1.5 + 0.5;
 					o.cy = Math.sin(a) * 1.5;
 				}
-				for (let k = 0; k < this.steps; k++) {
+				for (let k = 0; k < steps; k++) {
 					let ux = o.cx,
 						uy = o.cy;
-					const dx = o.x - p.x,
-						dy = o.y - p.y,
+					const dx = o.x - px,
+						dy = o.y - py,
 						d = Math.hypot(dx, dy);
 					if (d < 190 && this.cl > 0.02) {
 						const f = (1 - d / 190) * this.cl;
@@ -1462,54 +1596,53 @@ class Dust {
 					}
 					o.x += ux;
 					o.y += uy;
-					o.h.unshift(o.x, o.y);
-					if (o.h.length > 22) o.h.length = 22;
+					h.copyWithin(2, 0, 20);
+					h[0] = o.x;
+					h[1] = o.y;
+					o.n = Math.min(22, o.n + 2);
 					o.l--;
 				}
 				if (o.l < 0 || o.x < -30 || o.x > W + 30 || o.y < -30 || o.y > H + 30) {
 					o.x = Math.random() * W;
 					o.y = Math.random() * H;
-					o.h.length = 0;
+					o.n = 0;
 					o.l = 120 + Math.random() * 220;
 				}
 				const c = col[o.c],
 					fade =
 						Math.min(1, o.l / 40) *
 						(this.cl > 0.02
-							? Math.min(
-									1,
-									Math.max(0, Math.hypot(o.h[0] - p.x, o.h[1] - p.y) - 46) / 40 + 1 - this.cl,
-								)
+							? Math.min(1, Math.max(0, Math.hypot(h[0] - px, h[1] - py) - 46) / 40 + 1 - this.cl)
 							: 1);
-				for (let i = 0; i < o.h.length; i += 2) {
-					const nx = o.h[i + 2],
-						ny = o.h[i + 3],
-						n =
-							nx === undefined
-								? 1
-								: Math.max(
-										1,
-										Math.min(5, Math.ceil(Math.hypot(nx - o.h[i], ny - o.h[i + 1]) / 1.5)),
-									);
+				for (let i = 0; i < o.n; i += 2) {
+					const last = i + 2 >= o.n,
+						sx = last ? 0 : h[i] - h[i + 2],
+						sy = last ? 0 : h[i + 1] - h[i + 3],
+						n = last ? 1 : Math.max(1, Math.min(5, Math.ceil(Math.hypot(sx, sy) / 1.5))),
+						end = i + 4 >= o.n,
+						bx = end ? 0 : h[i + 2] - h[i + 4],
+						by = end ? 0 : h[i + 3] - h[i + 5],
+						a = (0.34 * fade) / Math.sqrt(n);
 					for (let e = 0; e < n; e++) {
 						const f = e / n,
 							j2 = i + f * 2;
 						put(
-							o.h[i] + (n > 1 ? (nx - o.h[i]) * f : 0),
-							o.h[i + 1] + (n > 1 ? (ny - o.h[i + 1]) * f : 0),
+							h[i] - sx * f,
+							h[i + 1] - sy * f,
+							sx + (bx - sx) * f,
+							sy + (by - sy) * f,
 							1.15 - j2 * 0.022,
-							1,
 							c[0],
 							c[1],
 							c[2],
-							((1 - j2 / 22) * 0.34 * fade) / Math.sqrt(n),
+							(1 - j2 / 22) * a,
 						);
 					}
 				}
 			}
 			const s = this.sw[0];
 			if (s) {
-				const box = s.now && s.now.isConnected ? s.now.getBoundingClientRect() : null,
+				const box = s.now && s.now.isConnected ? this.rect(s.now) : null,
 					want = box
 						? [
 								box.left + box.width / 2,
@@ -1517,7 +1650,8 @@ class Dust {
 								Math.min(box.width * 0.56, box.height * 0.62),
 								s.now.dataset.kind === "floor" ? 0 : 1,
 							]
-						: [W / 2, H / 2, W * 0.7, 0];
+						: [W / 2, H / 2, W * 0.7, 0],
+					near = 1 - 0.92 ** steps;
 				if (!this.hc) {
 					this.hc = [...want];
 					this.ho = [0, 0];
@@ -1526,29 +1660,37 @@ class Dust {
 					this.hn = s.now;
 					this.ho = [this.hc[0] - want[0], this.hc[1] - want[1]];
 				}
-				this.ho = this.ho.map((v) => v * 0.92);
+				this.ho = this.ho.map((v) => v * (1 - near));
 				this.hc = [
 					want[0] + this.ho[0],
 					want[1] + this.ho[1],
-					this.hc[2] + (want[2] - this.hc[2]) * 0.08,
-					this.hc[3] + (want[3] - this.hc[3]) * 0.08,
+					this.hc[2] + (want[2] - this.hc[2]) * near,
+					this.hc[3] + (want[3] - this.hc[3]) * near,
 				];
 				const [hx, hy, hr, ha] = this.hc,
 					tl = -0.32 + this.tx * 0.5,
 					ct = Math.cos(tl),
-					st = Math.sin(tl);
+					st = Math.sin(tl),
+					flat = 0.24 + this.ty * 0.3;
 				if (ha > 0.03)
 					for (let i = 0; i < this.halo.length * this.q; i++) {
-						const o = this.halo[i];
-						o.a += 0.0062 * o.s * this.steps;
-						const X0 = Math.cos(o.a) * hr * o.r,
-							Y0 = Math.sin(o.a) * hr * o.r * (0.24 + this.ty * 0.3),
-							front = Math.sin(o.a) * 0.5 + 0.5;
+						const o = this.halo[i],
+							turn = 0.0062 * o.s;
+						o.a += turn * steps;
+						const ca = Math.cos(o.a),
+							sa = Math.sin(o.a),
+							R = hr * o.r,
+							X0 = ca * R,
+							Y0 = sa * R * flat,
+							VX = -sa * R * turn,
+							VY = ca * R * flat * turn,
+							front = sa * 0.5 + 0.5;
 						put(
 							hx + X0 * ct - Y0 * st,
 							hy + X0 * st + Y0 * ct + o.h * hr,
+							VX * ct - VY * st,
+							VX * st + VY * ct,
 							0.8 + front * 0.9,
-							1,
 							s.rgb[0] / 255,
 							s.rgb[1] / 255,
 							s.rgb[2] / 255,
@@ -1557,50 +1699,8 @@ class Dust {
 					}
 			}
 		}
-		if (!this.tall) {
-			if (this.bw !== W * 10000 + H) {
-				this.bw = W * 10000 + H;
-				const n = W < 700 ? 2600 : 7800,
-					b = (this.bed = new Float32Array(n * 3)),
-					cx = W * 0.7,
-					cy = H * 0.52;
-				for (let i = 0; i < n; i++) {
-					let x = 0,
-						y = 0;
-					for (let k = 0; k < 30; k++) {
-						x = Math.random() * W;
-						y = Math.random() * H;
-						const d =
-							Math.hypot((x - cx) * (y < cy ? 1 : 0.8), (y - cy) * (y < cy ? 1 : 0.62)) +
-							(noise(x * 0.004, y * 0.004) - 0.5) * 90;
-						if (Math.abs(Math.sin((d * Math.PI) / 38)) > 0.8) break;
-					}
-					b[i * 3] = x;
-					b[i * 3 + 1] = y;
-					b[i * 3 + 2] = 0.1 + Math.random() * 0.16;
-				}
-			}
-			this.rip = this.rip.filter((q) => now - q.t < 1500);
-			const b = this.bed;
-			for (let i = 0; i < b.length; i += 3) {
-				let a = b[i + 2],
-					h = 0;
-				for (const q of this.rip) {
-					const e = Math.abs(Math.hypot(b[i] - q.x, b[i + 1] - q.y) - (now - q.t) * 0.75);
-					if (e < 60) h = Math.max(h, (1 - e / 60) * (1 - (now - q.t) / 1500) * q.p);
-				}
-				put(
-					b[i] + X * 14,
-					b[i + 1] + Y * 14,
-					1.05 + h * 0.9,
-					1,
-					0.5 + h * 0.5,
-					0.68 + h * 0.14,
-					0.84 - h * 0.3,
-					a + h * 0.75,
-				);
-			}
-		}
+		// The bed is drawn between what lies under it and what floats above it.
+		this.under = k / SIZE;
 		if (this.X.rb) this.band.draw(this.X.rb, this, T, still, put);
 		if (this.w8) {
 			const w = this.w8;
@@ -1611,8 +1711,9 @@ class Dust {
 				put(
 					w.x + torn - back * w.way,
 					y + Math.sin(o.c * 40 + T * 5) * o.d * 16,
+					0,
+					0,
 					o.s,
-					1,
 					1,
 					0.72 + o.c * 0.2,
 					0.42 + o.c * 0.36,
@@ -1620,42 +1721,50 @@ class Dust {
 				);
 			}
 		}
-		this.letters(T, still, sp);
 		for (const m of this.motes) {
-			if (!still) {
-				m.a += 0.004;
-				m.x += Math.cos(m.a) * 0.00012;
-				m.y += 0.00009 + Math.sin(m.a * 1.3) * 0.00008;
-				if (m.y > 1.02) m.y = -0.02;
-				if (m.x > 1.02) m.x = -0.02;
-				if (m.x < -0.02) m.x = 1.02;
-				const dx = m.x * W + m.dx - p.x,
-					dy = m.y * H + m.dy - p.y,
-					d = Math.hypot(dx, dy) + 0.01;
-				if (d < 170 && sp > 0.4) {
-					const f = Math.pow(1 - d / 170, 2);
-					m.vx += (dx / d) * f * sp * 0.13 + p.vx * f * 0.07;
-					m.vy += (dy / d) * f * sp * 0.13 + p.vy * f * 0.07;
+			let ux = 0,
+				uy = 0;
+			if (!still)
+				for (let i = 0; i < steps; i++) {
+					ux = m.x * W + m.dx;
+					uy = m.y * H + m.dy;
+					m.a += 0.004;
+					m.x += Math.cos(m.a) * 0.00012;
+					m.y += 0.00009 + Math.sin(m.a * 1.3) * 0.00008;
+					const dx = m.x * W + m.dx - px,
+						dy = m.y * H + m.dy - py,
+						d = Math.hypot(dx, dy) + 0.01;
+					if (d < 170 && sp > 0.4) {
+						const f = Math.pow(1 - d / 170, 2);
+						m.vx += (dx / d) * f * sp * 0.13 + pvx * f * 0.07;
+						m.vy += (dy / d) * f * sp * 0.13 + pvy * f * 0.07;
+					}
+					m.vx = (m.vx - m.dx * 0.002) * 0.95;
+					m.vy = (m.vy - m.dy * 0.002) * 0.95;
+					m.dx += m.vx;
+					m.dy += m.vy;
+					ux = m.x * W + m.dx - ux;
+					uy = m.y * H + m.dy - uy;
+					if (m.y > 1.02) m.y = -0.02;
+					if (m.x > 1.02) m.x = -0.02;
+					if (m.x < -0.02) m.x = 1.02;
 				}
-				m.vx = (m.vx - m.dx * 0.002) * 0.95;
-				m.vy = (m.vy - m.dy * 0.002) * 0.95;
-				m.dx += m.vx;
-				m.dy += m.vy;
-			}
-			put(m.x * W + m.dx, m.y * H + m.dy, m.s, 1, 0.75, 0.83, 0.89, 0.4);
+			put(m.x * W + m.dx, m.y * H + m.dy, ux, uy, m.s, 0.75, 0.83, 0.89, 0.4);
 		}
 		this.puffs = this.puffs.filter((q) => {
-			q.l -= 0.022;
-			q.vx *= 0.94;
-			q.vy *= 0.94;
-			q.x += q.vx;
-			q.y += q.vy;
+			for (let i = 0; i < steps; i++) {
+				q.l -= 0.022;
+				q.vx *= 0.94;
+				q.vy *= 0.94;
+				q.x += q.vx;
+				q.y += q.vy;
+			}
 			if (q.l <= 0) return false;
-			put(q.x, q.y, q.s, 0, 1, 0.8, 0.5, q.l * 0.8);
+			put(q.x, q.y, q.vx, q.vy, -q.s, 1, 0.8, 0.5, q.l * 0.8);
 			return true;
 		});
 		this.prints = this.prints.filter((q) => {
-			q.age += this.steps / 60;
+			q.age += steps / 60;
 			if (q.age > 1.9) return false;
 			const { o } = q,
 				R = 47,
@@ -1673,12 +1782,18 @@ class Dust {
 					al = o[i + 2] * g * Math.max(0, 1 - free / 0.75);
 				if (al <= 0.01) continue;
 				const turn = noise(u * 0.03 + 7, v * 0.03 + q.a) * 6.283,
-					way = free * free * 46;
+					way = free * free * 46,
+					// How far it drifted since the last step.
+					was = Math.max(0, free - 1 / 60),
+					gone = free * free - was * was,
+					tx = Math.cos(turn),
+					ty = Math.sin(turn);
 				put(
-					q.x + u * (1 + free * free * 0.5) + Math.cos(turn) * way,
-					q.y + v * (1 + free * free * 0.5) + Math.sin(turn) * way,
-					o[i + 4],
-					0,
+					q.x + u * (1 + free * free * 0.5) + tx * way,
+					q.y + v * (1 + free * free * 0.5) + ty * way,
+					gone * (u * 0.5 + tx * 46),
+					gone * (v * 0.5 + ty * 46),
+					-o[i + 4],
 					1,
 					0.74 + o[i + 2] * 0.18,
 					0.42 + o[i + 2] * 0.3,
@@ -1687,45 +1802,152 @@ class Dust {
 			}
 			return true;
 		});
-		this.light(T);
-		this.cl = p.on && !still && matchMedia("(hover: hover)").matches ? 1 : 0;
-		if (this.gl) {
-			const g = this.gl;
-			g.viewport(0, 0, c.width, c.height);
-			g.clearColor(0, 0, 0, 0);
-			g.clear(g.COLOR_BUFFER_BIT);
-			g.uniform2f(this.u.r, W, H);
-			g.uniform3f(this.u.m, p.x, p.y, p.on);
-			g.uniform1f(this.u.d, D);
-			g.bufferData(g.ARRAY_BUFFER, B.subarray(0, k), g.DYNAMIC_DRAW);
-			g.drawArrays(g.POINTS, 0, k / 8);
-		} else {
-			const g = this.g;
-			g.setTransform(D, 0, 0, D, 0, 0);
-			g.clearRect(0, 0, W, H);
-			let last = "";
-			for (let i = 0; i < k; i += 8) {
-				const f =
-					"rgb(" +
-					((B[i + 4] * 255) | 0) +
-					"," +
-					((B[i + 5] * 255) | 0) +
-					"," +
-					((B[i + 6] * 255) | 0) +
-					")";
-				if (f !== last) {
-					g.fillStyle = f;
-					last = f;
-				}
-				g.globalAlpha = Math.min(1, B[i + 7]);
-				const z = B[i + 2] * 1.15;
-				g.fillRect(B[i], B[i + 1], z, z);
+		this.k = k;
+		this.cl = p.on && !still && (this.mouse ??= matchMedia("(hover: hover)")).matches ? 1 : 0;
+	}
+	// Faint ridges all over the background. Laid again only when the window changes size.
+	bedding(W, H) {
+		if (this.bw === W * 10000 + H) return false;
+		this.bw = W * 10000 + H;
+		const n = W < 700 ? 2600 : 7800,
+			b = (this.bed = new Float32Array(n * 3)),
+			cx = W * 0.7,
+			cy = H * 0.52;
+		for (let i = 0; i < n; i++) {
+			let x = 0,
+				y = 0;
+			for (let k = 0; k < 30; k++) {
+				x = Math.random() * W;
+				y = Math.random() * H;
+				const d =
+					Math.hypot((x - cx) * (y < cy ? 1 : 0.8), (y - cy) * (y < cy ? 1 : 0.62)) +
+					(noise(x * 0.004, y * 0.004) - 0.5) * 90;
+				if (Math.abs(Math.sin((d * Math.PI) / 38)) > 0.8) break;
 			}
-			g.globalAlpha = 1;
+			b[i * 3] = x;
+			b[i * 3 + 1] = y;
+			b[i * 3 + 2] = 0.1 + Math.random() * 0.16;
 		}
-		for (let i = 0; i < this.steps; i++) {
-			p.vx *= 0.8;
-			p.vy *= 0.8;
+		return true;
+	}
+	paint(W, H, D, q, now, fresh) {
+		const g = this.gl,
+			p = this.p,
+			{ dyn, low } = this,
+			F = g.FLOAT,
+			still = this.off || this.tall,
+			start = (o) => {
+				g.useProgram(o.P);
+				g.bindBuffer(g.ARRAY_BUFFER, o.b);
+				g.uniform2f(o.u.r, W, H);
+				g.uniform3f(o.u.m, p.x, p.y, p.on);
+				g.uniform1f(o.u.d, D);
+			},
+			grains = () => {
+				start(dyn);
+				g.uniform1f(dyn.u.q, q);
+				g.vertexAttribPointer(0, 2, F, false, SIZE * 4, 0);
+				g.vertexAttribPointer(1, 2, F, false, SIZE * 4, 8);
+				g.vertexAttribPointer(2, 1, F, false, SIZE * 4, 16);
+				g.vertexAttribPointer(3, 4, g.UNSIGNED_BYTE, true, SIZE * 4, 20);
+				for (const i of [1, 2, 3]) g.enableVertexAttribArray(i);
+			};
+		g.viewport(0, 0, this.cv.width, this.cv.height);
+		g.clearColor(0, 0, 0, 0);
+		g.clear(g.COLOR_BUFFER_BIT);
+		grains();
+		if (fresh) g.bufferData(g.ARRAY_BUFFER, this.buf.subarray(0, this.k), g.DYNAMIC_DRAW);
+		g.drawArrays(g.POINTS, 0, this.under);
+		if (!this.tall) {
+			start(low);
+			if (this.bedding(W, H)) g.bufferData(g.ARRAY_BUFFER, this.bed, g.STATIC_DRAW);
+			for (const i of [1, 2, 3]) g.disableVertexAttribArray(i);
+			g.vertexAttribPointer(0, 3, F, false, 0, 0);
+			const w = (this.rings ??= new Float32Array(16));
+			for (let i = 0; i < 4; i++) {
+				const o = this.rip[i];
+				w.set(o ? [o.x, o.y, now - o.t, o.p] : [0, 0, 0, 0], i * 4);
+			}
+			g.uniform4fv(low.u.w, w);
+			g.uniform2f(
+				low.u.o,
+				still ? 0 : (this.tx - this.dtx * q) * 14,
+				still ? 0 : (this.ty - this.dty * q) * 14,
+			);
+			g.drawArrays(g.POINTS, 0, this.bed.length / 3);
+			grains();
+		}
+		g.drawArrays(g.POINTS, this.under, this.k / SIZE - this.under);
+	}
+	// Without a graphics card: the same grains as plain squares.
+	paint2d(W, H, D, now) {
+		const g = this.g,
+			B = this.buf,
+			C = this.ink;
+		g.setTransform(D, 0, 0, D, 0, 0);
+		g.clearRect(0, 0, W, H);
+		if (!this.tall) {
+			this.bedding(W, H);
+			const b = this.bed;
+			for (let i = 0; i < b.length; i += 3) {
+				let h = 0;
+				for (const q of this.rip) {
+					const e = Math.abs(Math.hypot(b[i] - q.x, b[i + 1] - q.y) - (now - q.t) * 0.75);
+					if (e < 60) h = Math.max(h, (1 - e / 60) * (1 - (now - q.t) / 1500) * q.p);
+				}
+				g.globalAlpha = Math.min(1, b[i + 2] + h * 0.75);
+				g.fillStyle = h > 0.02 ? "#ffcf8a" : "#80add6";
+				g.fillRect(b[i], b[i + 1], 1.2, 1.2);
+			}
+		}
+		let last = -1;
+		for (let i = 0; i < this.k; i += SIZE) {
+			const c = C[i + 5];
+			if ((c & 0xffffff) !== last) {
+				last = c & 0xffffff;
+				g.fillStyle = `rgb(${c & 255},${(c >> 8) & 255},${(c >> 16) & 255})`;
+			}
+			g.globalAlpha = (c >>> 24) / 255;
+			const z = Math.abs(B[i + 4]) * 1.15;
+			g.fillRect(B[i], B[i + 1], z, z);
+		}
+		g.globalAlpha = 1;
+	}
+	// Works out everything the site will show, a few milliseconds at a time, so nothing has to be made later.
+	async warm(tell) {
+		for (const n of [1, 2]) new Image().src = `grain-${n}.svg`;
+		await document.fonts.ready;
+		const jobs = [],
+			big = innerWidth < 600 ? 8500 : 16500,
+			add = (kind, seed, n) =>
+				kind === "fall"
+					? jobs.push(["neat", seed, n], ["floor", "heap", n])
+					: jobs.push([kind, seed, n]);
+		for (const [kind, seed] of CYCLE) add(kind, seed, big);
+		for (const e of this.root.querySelectorAll("[data-stage]")) {
+			add(e.dataset.kind, e.dataset.seed, big);
+			if (e.dataset.kind === "count")
+				for (const b of e.closest(".sc").querySelectorAll("button[data-seed]"))
+					add("count", b.dataset.seed, big);
+		}
+		for (const e of this.root.querySelectorAll("[data-word]")) add("text", e.dataset.word, big);
+		for (const e of this.root.querySelectorAll("canvas[data-mini]"))
+			add(e.dataset.kind, e.dataset.seed, Number(e.dataset.n) || 700);
+		const all = jobs.length + 6;
+		await this.ahead(jobs, (i) => tell(i / all));
+		for (let i = 0; i < 6; i++) {
+			pressed(i);
+			tell((jobs.length + i + 1) / all);
+			await new Promise((done) => setTimeout(done));
+		}
+	}
+	async ahead(jobs, tell = () => {}) {
+		if (this.off) return;
+		const rest = () => new Promise((done) => setTimeout(done));
+		for (const [i, [kind, seed, n = innerWidth < 600 ? 8500 : 16500]] of jobs.entries()) {
+			while (!shape(kind, seed, n, performance.now() + 5)) await rest();
+			tell(i + 1);
+			await rest();
 		}
 	}
 }

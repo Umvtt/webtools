@@ -8,7 +8,7 @@
 			content="default-src 'none'; script-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; connect-src https://webtools-engine.umvtt.workers.dev; style-src 'self'; img-src 'self' blob: data:; font-src 'self'; form-action 'none'; base-uri 'none'"
 		/>
 		<meta name="referrer" content="strict-origin-when-cross-origin" />
-		<title>Dustprint: was this website made with AI?</title>
+		<title>Dustprint</title>
 		<meta
 			name="description"
 			content="Paste a web address. Get a clear estimate of whether AI made the site, how sure we are, and which tool it likely was."
@@ -23,10 +23,10 @@
 		<meta property="og:image:height" content="630" />
 		<meta name="twitter:card" content="summary_large_image" />
 		<link rel="canonical" href="https://umvtt.github.io/webtools/" />
-		<link rel="icon" href="icon.svg" type="image/svg+xml" />
+		<link rel="icon" href="icon.svg?v=6" type="image/svg+xml" />
 		<link rel="preload" href="font/archivo.woff2" as="font" type="font/woff2" crossorigin />
-		<link rel="stylesheet" href="style.css?v=5" />
-		<script type="module" src="app.js?v=5"></script>
+		<link rel="stylesheet" href="style.css?v=6" />
+		<script type="module" src="app.js?v=6"></script>
 	</head>
 	<body>
 		<div class="app" id="app">
@@ -116,8 +116,18 @@
 						></div>
 					</div>
 					<div class="a">
-						<h1 class="h1" tabindex="-1" id="doorhead">Are you human?</h1>
-						<p role="status" id="doorsay">One moment.</p>
+						<h1 class="h1" tabindex="-1" id="doorhead">Engine loading</h1>
+						<div
+							class="load"
+							id="load"
+							role="progressbar"
+							aria-label="Engine loading"
+							aria-valuemin="0"
+							aria-valuemax="100"
+						>
+							<i aria-hidden="true"></i><b aria-hidden="true"></b><span aria-hidden="true">0</span>
+						</div>
+						<p role="status" id="doorsay"></p>
 						<div id="slot"></div>
 						<div class="pair" id="doorcalm" hidden>
 							<button data-lit class="lit go" id="full" type="button" data-lab="Full movement">
@@ -782,7 +792,7 @@
 					</button>
 				</div>
 			</div>
-			<canvas id="tip" aria-hidden="true"></canvas>
+			<div id="tip" aria-hidden="true"></div>
 			<noscript><p class="msg">Dustprint needs JavaScript to run a check.</p></noscript>
 		</div>
 	</body>
